@@ -1,7 +1,6 @@
 {
   "build_from": {
-    "amd64": "ghcr.io/home-assistant/amd64-base:3.24",
-    "aarch64": "ghcr.io/home-assistant/aarch64-base:3.24",
-    "armv7": "ghcr.io/home-assistant/armv7-base:3.24"
+    "amd64": "ghcr.io/home-assistant/amd64-base:3.24@sha256:d4d8bc2b0b4b6158a2c8c863f2a4d20e84d98f829724bf34c3b165f8e3cee33f",
+    "aarch64": "ghcr.io/home-assistant/aarch64-base:3.24@sha256:c1c5c5d83c7b5e75489c0751da127b07314fcf1984c99e24d0dbbe5f1184b4e5"
   }
 }

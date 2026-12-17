@@ -2,6 +2,25 @@
 
 ## 0.6.0
 
+- Image: the app now installs a prebuilt image from GHCR
+  (`ghcr.io/askb/{arch}-ha-gitops`) instead of building on your box, so
+  installs and updates on a Pi take seconds rather than minutes.
+- Supply chain: every release image is gated on a Trivy scan, signed with
+  cosign (keyless, Sigstore), and carries SLSA build provenance and an SPDX
+  SBOM as registry attestations; the same Sigstore bundles are attached to
+  the GitHub release. See SECURITY.md to verify them.
+- Image: base images are pinned by digest and the installed packages
+  (git, bash, python3, openssl) to their minor series; Renovate proposes
+  the bumps.
+- Platforms: armv7 is no longer offered. Home Assistant publishes no
+  Alpine 3.24 base image for armv7 (installs have failed since 0.5.2), and
+  Home Assistant itself has dropped 32-bit ARM.
+- CI gate: the template is now a thin caller of a reusable workflow in this
+  repository, pinned by commit SHA, so fixes reach you as a one-line pin
+  bump. Its checks are now named *Validate / HA Config Validation
+  (pinned)* and *Validate / HA Smoke Boot*: update your branch protection
+  (see DOCS, "Add the CI gate"). The gate pins Home Assistant 2026.12 by
+  digest and blocks or audits network egress.
 - Security: a failed authenticated git command (e.g. a rejected push)
   printed the base64-encoded token header to the app log. The header now
   reaches git through its `GIT_CONFIG_*` environment, so it is neither in

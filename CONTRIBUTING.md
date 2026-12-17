@@ -26,6 +26,7 @@ user's token or `secrets.yaml`, use private reporting instead (see
 | `tests/test_gitops_backup.py` | PR flow, GitHub App auth and HA apply paths against fake GitHub/HA APIs |
 | `.github/workflows/validate-ha-config.yaml` | Reusable config gate users call from their config repo |
 | `template/workflows/validate-ha-config.yaml` | The thin caller users copy |
+| `.github/workflows/release.yaml` | Builds, signs and attests the images Supervisor installs, on a `vX.Y.Z` tag |
 | `tests/fixtures/ha-config/` | Minimal HA config CI runs the gate against |
 
 ## Run the checks locally
@@ -66,3 +67,35 @@ repo would, with egress blocked, against `tests/fixtures/ha-config`.
 
 Both wait 7 days after a release before proposing it, where the registry
 reports release dates.
+
+## Releasing
+
+Supervisor offers an update as soon as `version` in
+`gitops_backup/config.json` changes on `main`, and then pulls
+`ghcr.io/askb/{arch}-ha-gitops:<version>`. So the images are published
+from the release PR **before** it is merged:
+
+1. Open a release PR that bumps `version` in `gitops_backup/config.json`
+   and `pyproject.toml` and adds a `## X.Y.Z` section to
+   `gitops_backup/CHANGELOG.md`. If `.github/workflows/validate-ha-config.yaml`
+   changed since the commit the template pins, land that change first and
+   point the pin in `template/workflows/validate-ha-config.yaml` at a
+   `main` commit that has it; the release refuses to run otherwise.
+2. Bring the PR up to date with `main` and wait for CI, including
+   `Build (aarch64 smoke, QEMU)`.
+3. Tag the PR's head commit and push the tag:
+   `git tag -s vX.Y.Z <head-sha> -m vX.Y.Z && git push origin vX.Y.Z`.
+4. Watch the Release workflow. It checks the tag against `config.json`,
+   the CHANGELOG and the template pin, then per arch builds, scans
+   (Trivy, before anything is pushed), pushes, signs and attests, and
+   only then publishes the GitHub release. If one arch fails (for example
+   an Alpine mirror lagging behind on one arch), fix or wait, then
+   `gh run rerun <run-id> --failed`.
+5. First release only: make both GHCR packages (`amd64-ha-gitops`,
+   `aarch64-ha-gitops`) public under Package settings → Change
+   visibility. Supervisor pulls anonymously.
+6. Check an anonymous pull (`docker logout ghcr.io`, then
+   `docker pull ghcr.io/askb/aarch64-ha-gitops:X.Y.Z`) and the commands in
+   [SECURITY.md](SECURITY.md#verifying-release-images).
+7. Merge the release PR. Merge nothing else between tagging and this
+   step, so `main` gets exactly the tree that was released.

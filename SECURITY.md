@@ -31,6 +31,28 @@ token or `secrets.yaml`. You should hear back within 7 days.
   `.git/info/exclude` on every run and untracked if already committed.
   See `gitops_backup/DOCS.md` for the full list.
 
+## Verifying release images
+
+Each release image is gated on a Trivy scan, signed with cosign (keyless,
+Sigstore), and has SLSA build provenance and an SPDX SBOM attached as
+attestations, all produced by `.github/workflows/release.yaml`. With cosign
+3.x and the GitHub CLI:
+
+```sh
+IMG=ghcr.io/askb/aarch64-ha-gitops:0.6.0   # your arch and version
+cosign verify "$IMG" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/askb/ha-gitops/\.github/workflows/release\.yaml@refs/tags/v'
+gh attestation verify "oci://$IMG" --repo askb/ha-gitops
+gh attestation verify "oci://$IMG" --repo askb/ha-gitops \
+  --predicate-type https://spdx.dev/Document/v2.3
+```
+
+The release page carries the same attestations as files
+(`*.intoto.jsonl` for provenance, `*.spdx.sigstore.json` for the SBOM,
+plus the plain `*.spdx.json`), for offline checks with
+`gh attestation verify --bundle`.
+
 ## Automated checks
 
 Every CI job runs under harden-runner with egress blocked to a per-job

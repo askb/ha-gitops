@@ -52,8 +52,9 @@
       groupName: "Home Assistant base images",
     },
     {
-      description: "Alpine package pins move together; the Trivy gate checks the result",
+      description: "Alpine package pins are minor series (apk `~`): compare MAJOR.MINOR only; the Trivy gate checks the result",
       matchDatasources: ["repology"],
+      extractVersion: "^(?<version>\\d+\\.\\d+)",
       groupName: "Alpine packages",
     },
     {
