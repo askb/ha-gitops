@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.0
+
+- Security: a failed authenticated git command (e.g. a rejected push)
+  printed the base64-encoded token header to the app log. The header now
+  reaches git through its `GIT_CONFIG_*` environment, so it is neither in
+  the log nor in the process arguments. Rotate the token if your log ever
+  showed `git -c http.extraheader=… failed`.
+- Auth: optional GitHub App instead of a PAT (`github_app_id`,
+  `github_app_private_key`). Each run mints a 1-hour installation token
+  scoped to the backup repository with Contents and Pull requests write
+  only; the JWT is signed by the openssl CLI with the key on stdin, never
+  on disk. The PAT path is unchanged.
+
 ## 0.5.3
 
 - Fix: a merged dashboard change now reaches browsers that already have

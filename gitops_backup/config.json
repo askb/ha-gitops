@@ -30,6 +30,8 @@
   "schema": {
     "github_repo": "match(^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$)",
     "github_token": "password",
+    "github_app_id": "str?",
+    "github_app_private_key": "password?",
     "base_branch": "str",
     "branch_prefix": "match(^[A-Za-z0-9_/-]+$)",
     "interval_hours": "int(1,168)",

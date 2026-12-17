@@ -90,7 +90,9 @@ it **pulls first, then pushes drift**, so box and repo converge on `main`.
 1. Add this repository to your App store (badge above), install
    **GitOps Config Backup**.
 2. Create a GitHub repo (private recommended) and a fine-grained PAT with
-   *Contents: read/write* and *Pull requests: read/write* on it.
+   *Contents: read/write* and *Pull requests: read/write* on it — or, for
+   1-hour tokens instead of a long-lived one, your own
+   [GitHub App](gitops_backup/DOCS.md#use-a-github-app-instead-of-a-pat).
 3. Configure the app:
 
 ```yaml
@@ -142,7 +144,8 @@ the last backup is uncommitted drift and would be wiped.
 | Option | Default | Description |
 |--------|---------|-------------|
 | `github_repo` | — | `owner/repo` to back up into (required) |
-| `github_token` | — | Fine-grained PAT (required) |
+| `github_token` | — | Fine-grained PAT (required unless a GitHub App is set) |
+| `github_app_id` / `github_app_private_key` | — | Optional GitHub App: each run mints a 1-hour token scoped to the one repo ([setup](gitops_backup/DOCS.md#use-a-github-app-instead-of-a-pat)) |
 | `base_branch` | `main` | Branch PRs target |
 | `branch_prefix` | `auto-backup` | Prefix for backup branches |
 | `interval_hours` | `24` | Hours between runs (1–168) |

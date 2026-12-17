@@ -6,7 +6,9 @@ PR-gated GitHub backup for your Home Assistant config.
 
 - A **GitHub account** (free is fine)
 - A **repository** for your config — private recommended
-- A **fine-grained personal access token (PAT)** scoped to that one repo
+- A **fine-grained personal access token (PAT)** scoped to that one repo,
+  **or** your own **GitHub App** installed on that repo (short-lived tokens,
+  see [Use a GitHub App instead of a PAT](#use-a-github-app-instead-of-a-pat))
 
 ## Step-by-step setup
 
@@ -30,6 +32,32 @@ github.com → **+** → **New repository** → name it (e.g. `my-ha-config`) �
 
 > The token can only touch that single repo. Even if it leaked, your other
 > repos and account are untouchable — that's why fine-grained beats classic PATs.
+
+### Use a GitHub App instead of a PAT
+
+A PAT is long-lived: it works until it expires or you revoke it. A GitHub
+App never hands the box a long-lived token. Every run signs a 9-minute JWT
+with the app's private key and exchanges it for an installation token that
+expires after **1 hour**, scoped down to **the one repository** with only
+**Contents** and **Pull requests** write access. Backup PRs are opened by
+`<your-app>[bot]`, so you can approve them yourself if `main` requires a
+review.
+
+1. github.com → avatar → **Settings** → **Developer settings** →
+   **GitHub Apps** → **New GitHub App**
+2. **Name**: e.g. `yourname-ha-gitops` · **Homepage URL**: anything ·
+   **Webhook**: untick *Active*
+3. **Repository permissions**: **Contents** read/write, **Pull requests**
+   read/write (Metadata read-only is added automatically); nothing else
+4. **Where can this app be installed?** *Only on this account* → Create
+5. Note the **App ID** (or Client ID), then **Generate a private key**
+   (downloads a `.pem`)
+6. **Install App** → *Only select repositories* → pick your config repo
+
+Then set `github_app_id` and `github_app_private_key` (paste the whole
+`.pem`, line breaks are restored) and leave `github_token` empty. The key
+stays in the app options like a PAT would; the box only ever holds it and
+1-hour tokens. To revoke access, uninstall the app or delete the key.
 
 ### 3. Configure the app
 
@@ -96,7 +124,7 @@ Password manager          → the three keys to the kingdom (below)
 - Store in your **password manager** (never in the repo, never in a README):
   1. the HA **backup encryption password** — without it your off-site backups
      are unrestorable,
-  2. the **GitHub PAT** for this app,
+  2. the **GitHub PAT** (or GitHub App private key) for this app,
   3. your HA admin credentials.
 - CI validates PRs with **stub** secrets (step 4) — real values never leave
   the box.
@@ -137,7 +165,9 @@ already live on the box and git history simply resumes.
 | Option | Default | Description |
 |--------|---------|-------------|
 | `github_repo` | — | `owner/repo` to back up into (required) |
-| `github_token` | — | Fine-grained PAT (required) |
+| `github_token` | — | Fine-grained PAT (required unless a GitHub App is set) |
+| `github_app_id` | — | Optional: App ID or Client ID of your GitHub App. When set, each run mints a 1-hour installation token and `github_token` is ignored |
+| `github_app_private_key` | — | Optional: the GitHub App's private key (PEM) |
 | `base_branch` | `main` | Branch PRs target |
 | `branch_prefix` | `auto-backup` | Prefix for backup branches |
 | `interval_hours` | `24` | Hours between runs (1–168). A merged PR is pulled at the next run, so this is also the longest it takes to reach Home Assistant; set `1` if you merge often. |
