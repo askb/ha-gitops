@@ -91,9 +91,10 @@ from the release PR **before** it is merged:
    only then publishes the GitHub release. If one arch fails (for example
    an Alpine mirror lagging behind on one arch), fix or wait, then
    `gh run rerun <run-id> --failed`.
-5. First release only: make both GHCR packages (`amd64-ha-gitops`,
-   `aarch64-ha-gitops`) public under Package settings → Change
-   visibility. Supervisor pulls anonymously.
+5. First release only: check that both GHCR packages (`amd64-ha-gitops`,
+   `aarch64-ha-gitops`) are public. Packages the workflow creates from
+   this public repository should start public; if not, change it under
+   Package settings → Change visibility. Supervisor pulls anonymously.
 6. Check an anonymous pull (`docker logout ghcr.io`, then
    `docker pull ghcr.io/askb/aarch64-ha-gitops:X.Y.Z`) and the commands in
    [SECURITY.md](SECURITY.md#verifying-release-images).
