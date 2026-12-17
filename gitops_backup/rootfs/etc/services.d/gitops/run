@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Anil Belur
 # ==============================================================================
-# GitOps Config Backup — service loop
+# HA GitOps — service loop
 # ==============================================================================
 
 INTERVAL_HOURS=$(bashio::config 'interval_hours')
 RUN_AT_START=$(bashio::config 'run_at_start')
 
-bashio::log.info "GitOps Config Backup starting (every ${INTERVAL_HOURS}h)"
+bashio::log.info "HA GitOps starting (every ${INTERVAL_HOURS}h)"
 
 if bashio::var.true "${RUN_AT_START}"; then
     bashio::log.info "run_at_start enabled — running first backup now"

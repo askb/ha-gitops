@@ -5,7 +5,7 @@
 ## Supported versions
 
 Only the latest release in the App store is supported. Update via
-Settings → Apps → GitOps Config Backup.
+Settings → Apps → HA GitOps.
 
 ## Reporting a vulnerability
 
@@ -16,9 +16,16 @@ token or `secrets.yaml`. You should hear back within 7 days.
 
 ## What the app protects
 
-- The GitHub token is read from Supervisor-encrypted options and passed
-  per git/API call via `http.extraheader`; it is never written to
-  `.git/config` or the log.
+- The GitHub token is read from the app options (Supervisor app data, not
+  `/config`) and passed per git/API call via `http.extraheader`; it is
+  never written to `.git/config` or the log. App options are included in
+  HA backups, so encrypt them.
+- Optional GitHub App auth: each run mints an installation token that
+  expires after 1 hour and is scoped to the one repository with Contents
+  and Pull requests write only. The JWT is signed by the openssl CLI with
+  the key on stdin, never on disk.
+- Staged files are scanned for secret-like content (private keys, tokens,
+  inline passwords) and held back from the backup commit.
 - `secrets.yaml` (and copies), `.storage/`, `.cloud/`, keys, tokens and
   the ESPHome Device Builder state are excluded through
   `.git/info/exclude` on every run and untracked if already committed.
@@ -26,7 +33,13 @@ token or `secrets.yaml`. You should hear back within 7 days.
 
 ## Automated checks
 
-CI runs under harden-runner with SHA-pinned actions; zizmor audits the
-workflows on every PR, CodeQL scans the Python and workflow code, Trivy
-scans the built image, and OpenSSF Scorecard runs weekly. Results are in
-the repository's Security tab.
+Every CI job runs under harden-runner with egress blocked to a per-job
+allow-list and SHA-pinned actions (Dependabot and Renovate keep pins
+current). zizmor audits the workflows on every PR, CodeQL scans the Python
+and workflow code, Trivy gates the built image on fixed CRITICAL/HIGH
+findings, and OpenSSF Scorecard runs weekly. Results are in the
+repository's Security tab.
+
+The config gate users call (`.github/workflows/validate-ha-config.yaml`)
+never receives secrets: it checks out the caller's repo read-only and
+writes stub values for `!secret` keys.

@@ -1,4 +1,4 @@
-# GitOps Config Backup
+# HA GitOps
 
 PR-gated GitHub backup for your Home Assistant config.
 
@@ -61,7 +61,7 @@ stays in the app options like a PAT would; the box only ever holds it and
 
 ### 3. Configure the app
 
-Settings → Apps → GitOps Config Backup → **Configuration**:
+Settings → Apps → HA GitOps → **Configuration**:
 
 ```yaml
 github_repo: yourname/my-ha-config
@@ -73,17 +73,26 @@ Start the app, then check `gitops_backup.log` in your config folder to see
 what *would* be committed. Happy? Set `dry_run: false` and restart. The first
 real run pushes the initial import; every run after that only opens PRs.
 
-The token is stored in the app options by the Supervisor — it never goes
-into git, and the seeded `.gitignore` keeps `secrets.yaml` and other sensitive
+The token is stored in the app options by the Supervisor (outside
+`/config`, masked in the UI, included in HA backups): it never goes into
+git, and the seeded `.gitignore` keeps `secrets.yaml` and other sensitive
 files out of the repo entirely.
 
 ### 4. Add the CI gate (recommended)
 
-Copy `template/workflows/validate-ha-config.yaml` from this repository into
-`.github/workflows/` of **your config repo**, and add a stub line for every
-`!secret` key you use (CI never sees real secrets). Then protect `main`:
-repo → Settings → Branches → require the *HA Config Validation* and
-*HA Smoke Boot* checks.
+Copy `template/workflows/validate-ha-config.yaml` from the
+[ha-gitops repository](https://github.com/askb/ha-gitops) into
+`.github/workflows/` of **your config repo**, and list a stub line for
+every `!secret` key you use under `secret-stubs` (CI never sees real
+secrets). The template calls the gate in the ha-gitops repository at a
+pinned commit: yamllint, the HA config check against a pinned version and
+`stable`, and a smoke boot of HA with your config. Then protect `main`:
+repo → Settings → Branches → require the *Validate / HA Config Validation
+(pinned)* and *Validate / HA Smoke Boot* checks.
+
+> Upgrading from 0.5.x: the old template ran the jobs inline, so its check
+> names were *HA Config Validation (…)* and *HA Smoke Boot*. Replace the
+> file and update the required checks to the new names.
 
 ## What is backed up where (best practice)
 
