@@ -277,7 +277,11 @@ def test_unreachable_origin_exits_nonzero(env: dict[str, str]) -> None:
     proc = subprocess.run([sys.executable, str(APP)], env=env, capture_output=True, text=True)
     assert proc.returncode != 0
     assert "failed" in proc.stderr
-    assert "test-token" not in proc.stderr + proc.stdout, "token must never be echoed"
+    out = proc.stderr + proc.stdout
+    assert "test-token" not in out, "token must never be echoed"
+    # git gets the token base64-encoded in an auth header; that must not leak either
+    assert base64.b64encode(b"x-access-token:test-token").decode() not in out
+    assert "extraheader" not in out
 
 
 def test_foreign_open_pr_is_ignored(env: dict[str, str], github: FakeGitHub) -> None:

@@ -342,19 +342,31 @@ class Backup:
     def set_token(self, token: str) -> None:
         # Token-less remote: the token is never written to .git/config
         # (readable by every app with config access and captured in HA full
-        # backups). Each network call gets it via a one-shot http.extraheader.
+        # backups). Each network call gets it as a one-shot http.extraheader,
+        # passed through git's GIT_CONFIG_* environment rather than `-c`, so
+        # it is not in the process arguments or in a failed command's argv
+        # that main() reports.
         self.token = token
         auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-        self._auth_cfg = ["-c", f"http.extraheader=AUTHORIZATION: basic {auth}"]
+        self._auth_env = {
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "http.extraheader",
+            "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {auth}",
+        }
 
     # -- primitives -----------------------------------------------------
 
     def git(
         self, *args: str, auth: bool = False, check: bool = True, stdin: str | None = None
     ) -> subprocess.CompletedProcess[str]:
-        cmd = ["git", *(self._auth_cfg if auth else []), *args]
         return subprocess.run(
-            cmd, cwd=self.cfg.config_dir, text=True, input=stdin, capture_output=True, check=check
+            ["git", *args],
+            cwd=self.cfg.config_dir,
+            env={**os.environ, **self._auth_env} if auth else None,
+            text=True,
+            input=stdin,
+            capture_output=True,
+            check=check,
         )
 
     def out(self, *args: str, **kw: object) -> str:
