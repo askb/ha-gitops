@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Anil Belur
-"""GitOps Config Backup — PR-gated GitHub backup for Home Assistant config.
+"""HA GitOps — PR-gated GitHub backup for Home Assistant config.
 
 Workflow (never pushes to the base branch after bootstrap):
   1. Stash any local changes
@@ -820,7 +820,7 @@ class Backup:
             branch_name,
             f"chore: auto backup {stamp}",
             f"Automated Home Assistant config backup — {changed_count} changed file(s). "
-            f"Opened by the GitOps Config Backup app; review and merge.\n\n{files}",
+            f"Opened by the HA GitOps app; review and merge.\n\n{files}",
         )
         if pr_url:
             self.write_status("success", "pr_created", pr_url)

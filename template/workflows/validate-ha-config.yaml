@@ -1,8 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Anil Belur
 #
-# Template: drop into .github/workflows/ of YOUR Home Assistant config repo.
-# Validates every backup PR before it can merge — the "gate" half of GitOps.
+# Template: copy into .github/workflows/ of YOUR Home Assistant config repo.
+# It calls the HA GitOps validation gate at a pinned commit: yamllint, the
+# HA config check (pinned version + a non-blocking "stable" early warning)
+# and a smoke boot of the pinned HA container with your config. The gate
+# itself is tested in askb/ha-gitops CI on every change.
+#
+# Keep the pin current with Dependabot or Renovate in your repo (both
+# update reusable-workflow SHAs), or bump it by hand from the release notes.
+# Require these checks on main: "Validate / HA Config Validation (pinned)"
+# and "Validate / HA Smoke Boot".
 ---
 name: Validate HA Config
 
@@ -15,102 +23,18 @@ permissions:
   contents: read
 
 jobs:
-  yaml-lint:
-    name: YAML Lint
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-        with:
-          persist-credentials: false
-      - name: yamllint
-        run: |
-          pip install --quiet yamllint
-          yamllint -d "{extends: default, rules: {line-length: disable,
-            truthy: disable}}" .
-
-  ha-config-check:
-    name: HA Config Validation
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Pin a known-good HA version as the required gate;
-          # track stable as an early-warning (non-blocking) leg.
-          - version: "2026.11"
-            experimental: false
-          - version: "stable"
-            experimental: true
-    continue-on-error: ${{ matrix.experimental }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-        with:
-          persist-credentials: false
-
-      - name: Create stub secrets.yaml for CI validation
-        run: |
-          # CI never sees real secrets; add a stub entry here for every
-          # `!secret` key your configuration.yaml references.
-          if [ ! -f secrets.yaml ]; then
-            printf '%s\n' \
-              'example_url: "http://localhost:8123"' \
-              > secrets.yaml
-          fi
-
-      - name: Validate HA configuration
-        uses: frenck/action-home-assistant@941d5d917f4c1c7a7e7d4087526daf90d53f4437  # v1
-        with:
-          path: "."
-          secrets: ""
-          version: "${{ matrix.version }}"
-
-  ha-smoke-boot:
-    name: HA Smoke Boot
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-        with:
-          persist-credentials: false
-
-      - name: Create stub secrets.yaml for CI boot
-        run: |
-          # Add a stub line for every `!secret` key your config references.
-          if [ ! -f secrets.yaml ]; then
-            printf '%s\n' \
-              'example_url: "http://localhost:8123"' \
-              > secrets.yaml
-          fi
-
-      - name: Boot Home Assistant with this config
-        run: |
-          # Pass = frontend answers HTTP AND no "Invalid config" in the log.
-          # Setup failures for LAN devices unreachable from CI are expected
-          # and only reported.
-          docker run -d --name ha \
-            -v "$PWD:/config" \
-            -p 8123:8123 \
-            ghcr.io/home-assistant/home-assistant:2026.11
-          up=false
-          for _ in $(seq 1 90); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8123/ || true)
-            if [ "$code" = "200" ] || [ "$code" = "302" ]; then up=true; break; fi
-            sleep 5
-          done
-          docker logs ha > boot.log 2>&1
-          if [ "$up" != "true" ]; then
-            echo "::error::Home Assistant did not come up within the window"
-            tail -80 boot.log
-            exit 1
-          fi
-          if grep -E "Invalid config" boot.log; then
-            echo "::error::Invalid config detected during boot"
-            exit 1
-          fi
-          echo "HA booted and answered HTTP with this config"
-
-      - name: Cleanup
-        if: always()
-        run: docker rm -f ha 2>/dev/null || true
+  validate:
+    name: Validate
+    uses: askb/ha-gitops/.github/workflows/validate-ha-config.yaml@e0d311819e4432c9caabaad77add0b7b1bcd4962  # v0.6.0
+    with:
+      # One stub line for every `!secret` key your configuration references.
+      # CI never sees your real secrets.yaml.
+      secret-stubs: |
+        example_url: "http://localhost:8123"
+      # config-path: .            # directory holding configuration.yaml
+      # ha-version: "2026.12"     # override the pinned gate version
+      # stable-leg: true          # non-blocking check against HA stable
+      # smoke-boot: true          # boot HA with the config
+      # egress-policy: block      # public repos: restrict CI network egress
+      # allowed-endpoints: >-     # extra hosts when blocking, e.g. for
+      #   pypi.org:443            # custom components that install packages

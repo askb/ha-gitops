@@ -8,21 +8,33 @@ pinned Home Assistant versions *before* it can merge.
 
 [![GitHub Release](https://img.shields.io/github/v/release/askb/ha-gitops?label=release)](https://github.com/askb/ha-gitops/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/askb/ha-gitops/total?label=downloads)](https://github.com/askb/ha-gitops/releases)
+[![CI](https://github.com/askb/ha-gitops/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/askb/ha-gitops/actions/workflows/ci.yaml?query=branch%3Amain)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/askb/ha-gitops/badge)](https://scorecard.dev/viewer/?uri=github.com/askb/ha-gitops)
+[![Coverage](https://img.shields.io/badge/coverage-%E2%89%A585%25%20(CI--enforced)-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/github/license/askb/ha-gitops)](LICENSE)
 
-## Why another config-backup app?
+## Why not GithubConfigSync or Git pull?
 
-Most config-sync tools upload your files straight onto a branch — some even
-force-push. That gives you a *copy*, not *control*. This app treats your
-config like production infrastructure:
+Both are good at what they do; they solve a different problem. Git pull
+deploys a repo onto the box, GithubConfigSync uploads the box into a repo.
+HA GitOps does both directions, but nothing lands on `main` until you have
+reviewed it and CI has booted Home Assistant with it.
 
-| | Direct-push sync tools | GitOps Config Backup |
-|---|---|---|
-| Changes land on main | Immediately, sometimes force-pushed | **Never** — every drift becomes a PR |
-| Review before accept | No | **Yes** — diff, comment, merge (or close) |
-| CI validation | No | **Yes** — HA version-matrix check **+ smoke boot** (config must actually start) gate the merge |
-| Bidirectional | Usually one-way upload | **Yes** — merged PRs flow back on the next run |
-| Secrets safety | gitignore defaults | gitignore defaults **+ CI runs with stub secrets only** |
+| | [Git pull](https://github.com/home-assistant/addons/tree/master/git_pull) (official) | [GithubConfigSync](https://github.com/MJP-76/GithubConfigSync) | **HA GitOps** |
+|---|---|---|---|
+| Direction | GitHub → box | Box → GitHub | **Both, every run** (pull merged PRs, then push drift) |
+| Where your UI edits go | Never pushed; `reset` mode overwrites them | Committed to the repo on the next sync | **A pull request** on a dated branch |
+| Review before it counts | No: whatever is on the branch is deployed | No: the sync commits directly | **Yes**: diff, comment, merge or close |
+| CI before merge | — | — | **yamllint + HA config check** (pinned + `stable`) **+ smoke boot** of HA with your config |
+| Applying merged changes | Restart when the config changed and passes the check | — | `reload` (no restart, refreshes open dashboards) or `restart` |
+| Secrets | Whatever is in the repo lands on the box | Default ignore list; sensitive files block the upload | Path exclusions enforced on every run **+ content scan** holds back files with key/token-like content; CI uses stubs |
+| GitHub auth | Deploy key or user/password | OAuth device flow | Fine-grained PAT or **your own GitHub App** (1-hour tokens) |
+| UI | App options | Web UI: sync button, schedules, dated releases | App options + status sensor; review happens on GitHub |
+
+Pick Git pull if the repo is the only place you edit. Pick GithubConfigSync
+if you want a one-click copy with a UI. Pick HA GitOps if you edit in the
+HA UI **and** want every change reviewed and boot-tested before it is
+accepted.
 
 ## How it works
 
@@ -77,7 +89,7 @@ it **pulls first, then pushes drift**, so box and repo converge on `main`.
    stash local drift → `pull --rebase` from `origin/main` (picks up PRs you
    merged) → re-apply → if the live config changed, commit to a dated
    `auto-backup/…` branch and **open a PR** via the GitHub API.
-2. **CI on the PR** (template workflows included): yamllint + full
+2. **CI on the PR** (template workflow included): yamllint + full
    `frenck/action-home-assistant` validation against a pinned HA version (with
    a `stable` early-warning leg) **+ a smoke boot** — the pinned HA Core
    container starts with your config and must answer HTTP with no
@@ -85,15 +97,23 @@ it **pulls first, then pushes drift**, so box and repo converge on `main`.
 3. **You merge** (from your phone, if you like). The next app run rebases the
    merged state back onto the box.
 
-## Install
+## Quick start
 
-1. Add this repository to your App store (badge above), install
-   **GitOps Config Backup**.
-2. Create a GitHub repo (private recommended) and a fine-grained PAT with
-   *Contents: read/write* and *Pull requests: read/write* on it — or, for
-   1-hour tokens instead of a long-lived one, your own
-   [GitHub App](gitops_backup/DOCS.md#use-a-github-app-instead-of-a-pat).
-3. Configure the app:
+Every step below is exercised by CI on each change to this repo; the right
+column says where.
+
+| Step | What to do | Tested by |
+|---|---|---|
+| 1 | Add this repository to the App store (badge above) and install **HA GitOps** | `Add-on Lint` (manifest), `Build (amd64 smoke)` (image builds, Trivy clean) |
+| 2 | Create a GitHub repo (private recommended) and a fine-grained PAT with *Contents* and *Pull requests* read/write on it, or your own [GitHub App](gitops_backup/DOCS.md#use-a-github-app-instead-of-a-pat) for 1-hour tokens | `test_app_auth_mints_scoped_token_and_uses_it` |
+| 3 | Configure the app with `dry_run: true`, start it, read `gitops_backup.log` | `self_check.sh` §1 (dry-run bootstrap: `.gitignore` seeded, status `success:dry_run:bootstrap`) |
+| 4 | Set `dry_run: false`, restart: the first run pushes the initial import | `self_check.sh` §2 (import pushed, `secrets.yaml` and the token stay off git) |
+| 5 | Edit something in the HA UI; the next run opens a PR | `self_check.sh` §3, `test_drift_opens_pr`, `test_open_pr_is_reused_not_duplicated` |
+| 6 | Copy [`template/workflows/validate-ha-config.yaml`](template/workflows/validate-ha-config.yaml) into `.github/workflows/` of your config repo and add a stub line per `!secret` key | `Template gate (fixture)`: the same reusable workflow, run against [`tests/fixtures/ha-config`](tests/fixtures/ha-config) |
+| 7 | Protect `main`: require *Validate / HA Config Validation (pinned)* and *Validate / HA Smoke Boot* | — |
+| 8 | Merge the PR; the next run pulls it and reloads HA | `self_check.sh` §3b (merged PR pulled, live files intact), §3c (conflict keeps the live file), `test_merged_dashboard_change_is_pushed_to_open_sessions` |
+
+App configuration:
 
 ```yaml
 github_repo: you/your-ha-config
@@ -106,15 +126,16 @@ dry_run: true        # start with a dry run, check the log, then set false
 signoff: true
 ```
 
-4. Copy `template/workflows/validate-ha-config.yaml` into
-   `.github/workflows/` of your config repo, and add a stub line for every
-   `!secret` key you use (CI never sees real secrets).
-5. (Recommended) Protect `main` in the repo settings: require the
-   *HA Config Validation* check.
-
 First run bootstraps the git repo in `/config` (seeding a Home Assistant
 `.gitignore` covering `secrets.yaml`, `.storage/`, databases, logs) and pushes
 the initial import; every run after that only ever opens PRs.
+
+The template calls the gate in this repository at a pinned commit, so its
+action pins and the Home Assistant version stay current here (Dependabot,
+Renovate) and you pick them up by bumping one SHA; Dependabot or Renovate
+in your config repo can do that for you. Inputs: `secret-stubs`,
+`config-path`, `ha-version`, `stable-leg`, `smoke-boot`, `egress-policy`,
+`allowed-endpoints` (see the template's comments).
 
 ## Status sensor (optional)
 
@@ -157,9 +178,12 @@ the last backup is uncommitted drift and would be wiped.
 
 ## Security notes
 
-- The token lives in the app options (Supervisor-encrypted), never in git
-  and never in `.git/config` — it is passed per network call only, so other
-  apps with config access and HA full backups never see it.
+- The token lives in the app options (kept in the Supervisor's app data,
+  masked in the UI), never in `/config`, git or `.git/config`: it is passed
+  per network call only, so other apps with config access never see it.
+  App options are part of HA backups, so encrypt your backups. With a
+  [GitHub App](gitops_backup/DOCS.md#use-a-github-app-instead-of-a-pat) the
+  box holds the app key and 1-hour tokens instead of a long-lived PAT.
 - `secrets.yaml` **and any copy of it** (`secrets.yaml.bak-*`, `*.orig`,
   `*.bak`, `zigbee2mqtt/secret.yaml`), `.storage/`, `.cloud/`, keys/tokens,
   databases, logs, and the app's own status/log files are excluded on
@@ -173,12 +197,13 @@ the last backup is uncommitted drift and would be wiped.
 - Nothing in this app ever force-pushes or writes to your base branch after
   the initial bootstrap import.
 - Supply chain: every CI job runs under
-  [harden-runner](https://github.com/step-security/harden-runner) (egress
-  audit), all actions are SHA-pinned (Dependabot keeps them current),
-  workflows are audited by [zizmor](https://docs.zizmor.sh) on every PR,
-  the Python and workflow code by CodeQL, the built image by Trivy
-  (CRITICAL/HIGH, fixed only), and the repo by OpenSSF Scorecard weekly.
-  Report vulnerabilities per [SECURITY.md](SECURITY.md).
+  [harden-runner](https://github.com/step-security/harden-runner) with
+  egress **blocked** to a per-job allow-list, all actions are SHA-pinned
+  (Dependabot and Renovate keep them current), workflows are audited by
+  [zizmor](https://docs.zizmor.sh) on every PR, the Python and workflow code
+  by CodeQL, the built image by Trivy (CRITICAL/HIGH, fixed only), and the
+  repo by [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/askb/ha-gitops)
+  weekly. Report vulnerabilities per [SECURITY.md](SECURITY.md).
 - **This is change tracking, not disaster recovery** — pair it with HA's
   native encrypted backups + the Google Drive Backup app for full system
   state (`secrets.yaml`, `.storage/`, databases, apps). See the app
@@ -186,21 +211,12 @@ the last backup is uncommitted drift and would be wiped.
 
 ## Contributing
 
-Lint locally with the same checks CI runs:
-
-```bash
-pip install pre-commit && pre-commit install   # once
-pre-commit run --all-files
-bash tests/self_check.sh                       # bash parity gate
-uv run --no-project --with pytest pytest       # API/PR flow tests
-uvx zizmor --persona pedantic .github/workflows # workflow audit
-```
-
-The backup logic is one stdlib-only Python file
-(`gitops_backup/rootfs/app/gitops_backup.py`); `tests/self_check.sh` is the
-behavioural contract (bootstrap, drift, upstream sync, conflict recovery,
-secrets hygiene) and `tests/test_gitops_backup.py` covers the GitHub PR
-paths against a fake API. Both must pass before a release.
+See [CONTRIBUTING.md](CONTRIBUTING.md): DCO sign-off, conventional commits,
+the local checks CI runs, and how dependencies are kept current. The
+backup logic is one stdlib-only Python file
+(`gitops_backup/rootfs/app/gitops_backup.py`) with a behavioural contract
+in `tests/self_check.sh` and API-level tests in `tests/test_gitops_backup.py`
+(coverage gate: 85%).
 
 ## License
 
