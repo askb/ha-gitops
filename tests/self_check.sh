@@ -48,10 +48,10 @@ options false
 HOME="$TMP" git config --global "url.$TMP/origin.git.insteadOf" \
   "https://github.com/local/test.git"
 run
-git -C "$TMP/config" log --oneline -1 | grep -q "initial" || { echo "FAIL: no bootstrap commit"; exit 1; }
+grep -q "initial" < <(git -C "$TMP/config" log --oneline -1) || { echo "FAIL: no bootstrap commit"; exit 1; }
 git -c safe.bareRepository=all -C "$TMP/origin.git" rev-parse main >/dev/null || { echo "FAIL: main not pushed"; exit 1; }
 # secrets must not be committed
-if git -C "$TMP/config" ls-files | grep -q secrets.yaml; then
+if grep -q secrets.yaml < <(git -C "$TMP/config" ls-files); then
   echo "FAIL: secrets.yaml committed"; exit 1
 fi
 # the token must never land on disk
@@ -63,9 +63,9 @@ fi
 echo "changed" >> "$TMP/config/configuration.yaml"
 echo "new file" > "$TMP/config/new_automation.yaml"
 run
-git -c safe.bareRepository=all -C "$TMP/origin.git" branch | grep -q "auto-backup/" || { echo "FAIL: no backup branch pushed"; exit 1; }
-status | grep -q "warning:branch_pushed" || { echo "FAIL: drift status = $(status)"; exit 1; }
-git -C "$TMP/config" branch --show-current | grep -q "^main$" || { echo "FAIL: not back on main"; exit 1; }
+grep -q "auto-backup/" < <(git -c safe.bareRepository=all -C "$TMP/origin.git" branch) || { echo "FAIL: no backup branch pushed"; exit 1; }
+grep -q "warning:branch_pushed" < <(status) || { echo "FAIL: drift status = $(status)"; exit 1; }
+grep -q "^main$" < <(git -C "$TMP/config" branch --show-current) || { echo "FAIL: not back on main"; exit 1; }
 # Returning to main must not roll the live config back to the old main
 grep -q "^changed$" "$TMP/config/configuration.yaml" \
   || { echo "FAIL: live config rolled back after backup"; exit 1; }
@@ -110,7 +110,7 @@ grep -q "^live edit$" "$TMP/config/configuration.yaml" \
   || { echo "FAIL: unmerged index entries left after stash conflict"; exit 1; }
 sleep 1  # distinct auto-backup/<timestamp> branch name
 run
-status | grep -qE "^(success|warning:branch_pushed)" \
+grep -qE "^(success|warning:branch_pushed)" < <(status) \
   || { echo "FAIL: run after stash conflict = $(status)"; exit 1; }
 
 # 3d. A repo already stuck with unmerged entries (left by an older version)
@@ -123,7 +123,7 @@ sleep 1
 run
 [ -z "$(git -C "$TMP/config" ls-files -u)" ] \
   || { echo "FAIL: stuck unmerged index not cleared"; exit 1; }
-status | grep -qvE "^error" || { echo "FAIL: stuck repo still errors = $(status)"; exit 1; }
+grep -qvE "^error" < <(status) || { echo "FAIL: stuck repo still errors = $(status)"; exit 1; }
 
 # 4. Migration case: repo already had its own .gitignore lacking the app's
 #    entries, and was never excluded. The app's own status file + log AND any
@@ -146,13 +146,13 @@ run
 newbranch=$(git -c safe.bareRepository=all -C "$TMP/origin.git" branch \
   | grep -o 'auto-backup/[^ ]*' | tail -1)
 tree=$(git -c safe.bareRepository=all -C "$TMP/origin.git" ls-tree -r --name-only "$newbranch")
-if echo "$tree" | grep -qE '^\.gitops_backup_status$|^gitops_backup\.log$'; then
+if grep -qE '^\.gitops_backup_status$|^gitops_backup\.log$' <<<"$tree"; then
   echo "FAIL: app runtime files committed to backup branch"; exit 1
 fi
-if echo "$tree" | grep -qE '^\.google\.token$|^leaked\.key$|^secrets\.yaml$'; then
+if grep -qE '^\.google\.token$|^leaked\.key$|^secrets\.yaml$' <<<"$tree"; then
   echo "FAIL: a secret/credential was committed to the backup branch"; exit 1
 fi
-echo "$tree" | grep -q "^configuration.yaml$" || { echo "FAIL: real drift not backed up"; exit 1; }
+grep -q "^configuration.yaml$" <<<"$tree" || { echo "FAIL: real drift not backed up"; exit 1; }
 
 # 4b. Backup/editor copies of secrets.yaml are the easiest way to leak a real
 #     secret (regression: a `secrets.yaml.bak-<date>` once made it into a PR).
@@ -175,10 +175,10 @@ fi
 newbranch=$(git -c safe.bareRepository=all -C "$TMP/origin.git" branch \
   | grep -o 'auto-backup/[^ ]*' | tail -1)
 tree=$(git -c safe.bareRepository=all -C "$TMP/origin.git" ls-tree -r --name-only "$newbranch")
-if echo "$tree" | grep -qE 'secrets\.yaml\.bak|\.orig$|zigbee2mqtt/secret\.yaml|\.bak\.[0-9]+$'; then
+if grep -qE 'secrets\.yaml\.bak|\.orig$|zigbee2mqtt/secret\.yaml|\.bak\.[0-9]+$' <<<"$tree"; then
   echo "FAIL: secrets backup copy committed to backup branch"; exit 1
 fi
-echo "$tree" | grep -q "^secrets.yaml.example$" \
+grep -q "^secrets.yaml.example$" <<<"$tree" \
   || { echo "FAIL: secrets.yaml.example template dropped from backup"; exit 1; }
 [ -f "$TMP/config/secrets.yaml.bak-20260101" ] \
   || { echo "FAIL: live file removed by backup"; exit 1; }
@@ -211,22 +211,22 @@ export GITHUB_API_URL
 before=$(git -c safe.bareRepository=all -C "$TMP/origin.git" branch | grep -c 'auto-backup/')
 sleep 1
 run   # same drift as 4b is still uncommitted → nothing new
-status | grep -q "success:pr_open_unchanged" \
+grep -q "success:pr_open_unchanged" < <(status) \
   || { echo "FAIL: unchanged drift status = $(status)"; exit 1; }
 echo "stacked drift" >> "$TMP/config/configuration.yaml"
 sleep 1
 run
-status | grep -q "success:pr_updated:$openbranch" \
+grep -q "success:pr_updated:$openbranch" < <(status) \
   || { echo "FAIL: stacked drift status = $(status)"; exit 1; }
 after=$(git -c safe.bareRepository=all -C "$TMP/origin.git" branch | grep -c 'auto-backup/')
 [ "$before" = "$after" ] || { echo "FAIL: duplicate backup branch created ($before -> $after)"; exit 1; }
-git -c safe.bareRepository=all -C "$TMP/origin.git" show "$openbranch:configuration.yaml" \
-  | grep -q "^stacked drift$" || { echo "FAIL: new drift not on the open PR branch"; exit 1; }
+grep -q "^stacked drift$" < <(git -c safe.bareRepository=all -C "$TMP/origin.git" \
+  show "$openbranch:configuration.yaml") || { echo "FAIL: new drift not on the open PR branch"; exit 1; }
 [ "$(git -c safe.bareRepository=all -C "$TMP/origin.git" rev-list --count "$openbranch")" -ge 2 ] \
   || { echo "FAIL: open PR branch not advanced"; exit 1; }
-git -c safe.bareRepository=all -C "$TMP/origin.git" log -1 --format=%B "$openbranch" \
-  | grep -q "^Signed-off-by: Test <test@localhost>$" || { echo "FAIL: sign-off missing"; exit 1; }
-git -C "$TMP/config" branch --show-current | grep -q "^main$" || { echo "FAIL: not on main after update"; exit 1; }
+grep -q "^Signed-off-by: Test <test@localhost>$" < <(git -c safe.bareRepository=all \
+  -C "$TMP/origin.git" log -1 --format=%B "$openbranch") || { echo "FAIL: sign-off missing"; exit 1; }
+grep -q "^main$" < <(git -C "$TMP/config" branch --show-current) || { echo "FAIL: not on main after update"; exit 1; }
 unset GITHUB_API_URL
 
 # 5. Static wiring checks for apply_after_pull (no HA/Supervisor available here)
