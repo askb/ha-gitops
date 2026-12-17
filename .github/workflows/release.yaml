@@ -237,6 +237,24 @@ jobs:
           push-to-registry: true
           create-storage-record: false
 
+      # Check the signature and both attestations the way a user would,
+      # pinned to this workflow and tag, before the release is published.
+      - name: Verify signature and attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ steps.meta.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          wf="${GITHUB_REPOSITORY}/.github/workflows/release.yaml"
+          cosign verify "${IMAGE}@${DIGEST}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/${wf}@${GITHUB_REF}" > /dev/null
+          gh attestation verify "oci://${IMAGE}@${DIGEST}" \
+            --repo "$GITHUB_REPOSITORY" --signer-workflow "$wf" --source-ref "$GITHUB_REF"
+          gh attestation verify "oci://${IMAGE}@${DIGEST}" \
+            --repo "$GITHUB_REPOSITORY" --signer-workflow "$wf" --source-ref "$GITHUB_REF" \
+            --predicate-type https://spdx.dev/Document/v2.3
+
       # Release assets: the Sigstore bundles verify offline with
       # `gh attestation verify --bundle`, and OpenSSF Scorecard counts a
       # release with *.intoto.jsonl provenance as signed.
@@ -313,8 +331,9 @@ jobs:
             echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com \\"
             wf="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yaml"
             echo "  --certificate-identity ${wf}@refs/tags/${TAG}"
-            echo "gh attestation verify \"oci://\$IMG\" --repo ${GITHUB_REPOSITORY}"
-            echo "gh attestation verify \"oci://\$IMG\" --repo ${GITHUB_REPOSITORY} \\"
+            echo "WF=${GITHUB_REPOSITORY}/.github/workflows/release.yaml"
+            echo "gh attestation verify \"oci://\$IMG\" --repo ${GITHUB_REPOSITORY} --signer-workflow \"\$WF\""
+            echo "gh attestation verify \"oci://\$IMG\" --repo ${GITHUB_REPOSITORY} --signer-workflow \"\$WF\" \\"
             echo "  --predicate-type https://spdx.dev/Document/v2.3"
             echo '```'
             echo

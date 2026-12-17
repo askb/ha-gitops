@@ -43,8 +43,9 @@ IMG=ghcr.io/askb/aarch64-ha-gitops:0.6.0   # your arch and version
 cosign verify "$IMG" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github.com/askb/ha-gitops/\.github/workflows/release\.yaml@refs/tags/v'
-gh attestation verify "oci://$IMG" --repo askb/ha-gitops
-gh attestation verify "oci://$IMG" --repo askb/ha-gitops \
+WF=askb/ha-gitops/.github/workflows/release.yaml
+gh attestation verify "oci://$IMG" --repo askb/ha-gitops --signer-workflow "$WF"
+gh attestation verify "oci://$IMG" --repo askb/ha-gitops --signer-workflow "$WF" \
   --predicate-type https://spdx.dev/Document/v2.3
 ```
 
