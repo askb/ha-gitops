@@ -106,7 +106,7 @@ jobs:
     name: Image (${{ matrix.arch }})
     needs: prepare
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 20
     permissions:
       contents: read  # checkout
       packages: write  # push to ghcr.io
