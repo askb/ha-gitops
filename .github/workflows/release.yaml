@@ -1,0 +1,384 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Anil Belur
+---
+# Release: on a vX.Y.Z tag, build one image per architecture, gate it on
+# Trivy, push it to GHCR, then sign it (cosign keyless) and attach SLSA build
+# provenance plus an SPDX SBOM as registry attestations. The provenance and
+# SBOM bundles are also release assets, so the release itself is verifiable.
+# Supervisor pulls the image named by the `image` key in
+# gitops_backup/config.json, so users stop building the image on their box.
+#
+# Tag the release PR's head commit BEFORE merging it (CONTRIBUTING.md,
+# "Releasing"): users only see the new version once main has it, and by then
+# the images exist.
+name: Release
+
+"on":
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+# Never cancel a release half-way: a half-pushed set of arch images is worse
+# than a slow one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  prepare:
+    name: Check release inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read  # checkout only
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      matrix: ${{ steps.version.outputs.matrix }}
+      gate-sha: ${{ steps.pin.outputs.sha }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # the template-pin check below diffs against an older commit
+          persist-credentials: false
+
+      - name: Tag must match config.json and CHANGELOG
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(jq -r '.version' gitops_backup/config.json)
+          if [ "v${version}" != "${TAG}" ]; then
+            echo "::error::tag ${TAG} does not match config.json version ${version}"
+            exit 1
+          fi
+          if ! grep -q "^## ${version}\$" gitops_backup/CHANGELOG.md; then
+            echo "::error::no '## ${version}' section in gitops_backup/CHANGELOG.md"
+            exit 1
+          fi
+          if ! jq -e '.image | test("\\{arch\\}")' gitops_backup/config.json >/dev/null; then
+            echo "::error::config.json image must contain {arch}"
+            exit 1
+          fi
+          # Each arch builds natively on its own runner: no QEMU, and no
+          # BuildKit or binfmt images pulled from Docker Hub.
+          matrix=$(jq -c '[.arch[] |
+            if . == "amd64" then {arch: ., runner: "ubuntu-latest", platform: "linux/amd64"}
+            elif . == "aarch64" then {arch: ., runner: "ubuntu-26.04-arm", platform: "linux/arm64"}
+            else error("no runner mapping for arch \(.)") end]' gitops_backup/config.json)
+          {
+            echo "version=${version}"
+            echo "matrix=${matrix}"
+          } >> "$GITHUB_OUTPUT"
+
+      # The template users copy pins the reusable gate to a commit that is
+      # necessarily older than this tag. Refuse to release if the gate at
+      # that commit is not the gate being released.
+      - name: Template pin must match the released gate
+        id: pin
+        run: |
+          gate=.github/workflows/validate-ha-config.yaml
+          pinned=$(sed -nE "s#.*/${gate//./\\.}@([0-9a-f]{40}).*#\1#p" \
+            template/workflows/validate-ha-config.yaml)
+          if [ -z "$pinned" ]; then
+            echo "::error::no SHA pin for ${gate} in the template"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$pinned" HEAD; then
+            echo "::error::template pin ${pinned} is not an ancestor of this tag"
+            exit 1
+          fi
+          if ! git diff --quiet "$pinned" HEAD -- "$gate"; then
+            echo "::error::template pins ${pinned}, but ${gate} changed since; bump the pin"
+            git diff --stat "$pinned" HEAD -- "$gate"
+            exit 1
+          fi
+          echo "Template pin ${pinned} carries the released gate"
+          echo "sha=${pinned}" >> "$GITHUB_OUTPUT"
+
+  image:
+    name: Image (${{ matrix.arch }})
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read  # checkout
+      packages: write  # push to ghcr.io
+      id-token: write  # keyless cosign signing + attestations (Sigstore OIDC)
+      attestations: write  # store provenance/SBOM attestations on the repo
+    strategy:
+      # Let a passing arch finish signing; a failed arch (for example an
+      # Alpine mirror lagging on one arch, caught by Trivy before push) is
+      # re-run with `gh run rerun --failed`. No release is created until
+      # every arch is pushed, signed and attested.
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    env:
+      ARCH: ${{ matrix.arch }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      # From rehearsal runs: GHCR, Alpine, Trivy and its DB, cosign/syft
+      # downloads, and Sigstore (Fulcio, Rekor, TSA, TUF; GitHub's TUF root
+      # and attestation store for `gh attestation verify`).
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            release-assets.githubusercontent.com:443
+            raw.githubusercontent.com:443
+            ghcr.io:443
+            pkg-containers.githubusercontent.com:443
+            dl-cdn.alpinelinux.org:443
+            get.trivy.dev:443
+            mirror.gcr.io:443
+            token.actions.githubusercontent.com:443
+            fulcio.sigstore.dev:443
+            rekor.sigstore.dev:443
+            timestamp.sigstore.dev:443
+            tuf-repo-cdn.sigstore.dev:443
+            tuf-repo.github.com:443
+            tmaproduction.blob.core.windows.net:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The base image is the digest-pinned multi-arch BUILD_FROM default in
+      # the Dockerfile; the platform picks its manifest.
+      - name: Resolve target name
+        id: meta
+        run: |
+          image=$(jq -r '.image' gitops_backup/config.json)
+          {
+            echo "image=${image//\{arch\}/$ARCH}"
+            # Image timestamps from the commit, not the wall clock.
+            echo "epoch=$(git log -1 --format=%ct)"
+          } >> "$GITHUB_OUTPUT"
+
+      # Build once into the local daemon (buildx's default docker driver) and
+      # scan it before anything is pushed. The push build below reuses the
+      # daemon's layer cache, so it pushes the layers that were scanned.
+      - name: Build for scan
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
+        with:
+          context: ./gitops_backup
+          platforms: ${{ matrix.platform }}
+          load: true
+          push: false
+          provenance: false
+          sbom: false
+          tags: gitops-backup:scan
+
+      - name: Trivy — image vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          image-ref: gitops-backup:scan
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          # tempio ships in the HA base image; not ours to patch.
+          skip-files: /usr/bin/tempio
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # BuildKit's own provenance/SBOM are off: they turn the single-arch
+      # image into an index with "unknown/unknown" entries. Provenance and
+      # SBOM are attached as Sigstore attestations below instead.
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
+        with:
+          context: ./gitops_backup
+          platforms: ${{ matrix.platform }}
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.meta.outputs.image }}:${{ env.VERSION }}
+          labels: |
+            io.hass.type=addon
+            io.hass.name=HA GitOps
+            io.hass.arch=${{ matrix.arch }}
+            io.hass.version=${{ env.VERSION }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+
+      - name: Sign image (cosign keyless)
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      - name: Attest SLSA build provenance
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-name: ${{ steps.meta.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false  # org-only API; askb is a user account
+
+      - name: Generate SBOM (SPDX)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
+        with:
+          image: ${{ steps.meta.outputs.image }}@${{ steps.push.outputs.digest }}
+          format: spdx-json
+          output-file: sbom-${{ matrix.arch }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+          dependency-snapshot: false
+
+      - name: Attest SBOM
+        id: sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-name: ${{ steps.meta.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: sbom-${{ matrix.arch }}.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      # Check the signature and both attestations the way a user would,
+      # pinned to this workflow and tag, before the release is published.
+      - name: Verify signature and attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ steps.meta.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          wf="${GITHUB_REPOSITORY}/.github/workflows/release.yaml"
+          cosign verify "${IMAGE}@${DIGEST}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/${wf}@${GITHUB_REF}" > /dev/null
+          gh attestation verify "oci://${IMAGE}@${DIGEST}" \
+            --repo "$GITHUB_REPOSITORY" --signer-workflow "$wf" --source-ref "$GITHUB_REF"
+          gh attestation verify "oci://${IMAGE}@${DIGEST}" \
+            --repo "$GITHUB_REPOSITORY" --signer-workflow "$wf" --source-ref "$GITHUB_REF" \
+            --predicate-type https://spdx.dev/Document/v2.3
+
+      # Release assets: the Sigstore bundles verify offline with
+      # `gh attestation verify --bundle`, and OpenSSF Scorecard counts a
+      # release with *.intoto.jsonl provenance as signed.
+      - name: Collect release assets
+        env:
+          PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
+          SBOM_BUNDLE: ${{ steps.sbom.outputs.bundle-path }}
+          IMAGE: ${{ steps.meta.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p dist
+          name="ha-gitops-${VERSION}-${ARCH}"
+          cp "$PROVENANCE" "dist/${name}.intoto.jsonl"
+          cp "$SBOM_BUNDLE" "dist/${name}.spdx.sigstore.json"
+          cp "sbom-${ARCH}.spdx.json" "dist/${name}.spdx.json"
+          echo "${IMAGE}@${DIGEST}" > "dist/${name}.digest"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: release-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  github-release:
+    name: GitHub release
+    needs: [prepare, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write  # create the GitHub release and upload its assets
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      GATE_SHA: ${{ needs.prepare.outputs.gate-sha }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            uploads.github.com:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Build release notes from CHANGELOG
+        run: |
+          image=$(jq -r '.image' gitops_backup/config.json)
+          example="${image//\{arch\}/aarch64}:${VERSION}"
+          awk -v v="## ${VERSION}" \
+            '$0 == v {f=1; next} /^## / && f {exit} f' \
+            gitops_backup/CHANGELOG.md > notes.md
+          {
+            echo
+            echo "## Images"
+            echo
+            for f in dist/*.digest; do echo "- \`$(cat "$f")\`"; done
+            echo
+            echo "## Config gate for your HA config repo"
+            echo
+            echo '```yaml'
+            echo "    uses: ${GITHUB_REPOSITORY}/.github/workflows/validate-ha-config.yaml@${GATE_SHA}  # ${TAG}"
+            echo '```'
+            echo
+            echo "## Verify"
+            echo
+            echo '```sh'
+            echo "IMG=${example}"
+            echo "cosign verify \"\$IMG\" \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com \\"
+            wf="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yaml"
+            echo "  --certificate-identity ${wf}@refs/tags/${TAG}"
+            echo "WF=${GITHUB_REPOSITORY}/.github/workflows/release.yaml"
+            echo "gh attestation verify \"oci://\$IMG\" --repo ${GITHUB_REPOSITORY} --signer-workflow \"\$WF\""
+            echo "gh attestation verify \"oci://\$IMG\" --repo ${GITHUB_REPOSITORY} --signer-workflow \"\$WF\" \\"
+            echo "  --predicate-type https://spdx.dev/Document/v2.3"
+            echo '```'
+            echo
+            echo "The \`*.intoto.jsonl\` (provenance) and \`*.spdx.sigstore.json\` (SBOM)"
+            echo "assets are the same Sigstore bundles, for offline checks with"
+            echo "\`gh attestation verify --bundle\`. cosign 3.x is required."
+          } >> notes.md
+          cat notes.md
+
+      # Draft first, assets second, publish last: the release never appears
+      # without its signatures, and this also works with immutable releases.
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.intoto.jsonl dist/*.spdx.json \
+              dist/*.sigstore.json --clobber
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            gh release create "$TAG" --verify-tag --draft \
+              --title "HA GitOps ${VERSION}" --notes-file notes.md
+            gh release upload "$TAG" dist/*.intoto.jsonl dist/*.spdx.json \
+              dist/*.sigstore.json
+            gh release edit "$TAG" --draft=false --latest
+          fi

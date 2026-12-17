@@ -25,7 +25,7 @@ permissions:
 jobs:
   validate:
     name: Validate
-    uses: askb/ha-gitops/.github/workflows/validate-ha-config.yaml@e0d311819e4432c9caabaad77add0b7b1bcd4962  # v0.6.0
+    uses: askb/ha-gitops/.github/workflows/validate-ha-config.yaml@463099e7b635ac5aca9a1de0d2f707e42b086be2  # v0.6.0
     with:
       # One stub line for every `!secret` key your configuration references.
       # CI never sees your real secrets.yaml.

@@ -1,13 +1,13 @@
 {
   "name": "HA GitOps",
-  "version": "0.5.3",
+  "version": "0.6.0",
   "slug": "gitops_backup",
   "description": "PR-gated GitHub backup for your Home Assistant config \u2014 nothing force-pushes, every change is reviewable, CI validates before merge",
   "url": "https://github.com/askb/ha-gitops",
+  "image": "ghcr.io/askb/{arch}-ha-gitops",
   "arch": [
     "amd64",
-    "aarch64",
-    "armv7"
+    "aarch64"
   ],
   "init": false,
   "homeassistant_api": true,

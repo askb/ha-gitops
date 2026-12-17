@@ -30,6 +30,7 @@ reviewed it and CI has booted Home Assistant with it.
 | Secrets | Whatever is in the repo lands on the box | Default ignore list; sensitive files block the upload | Path exclusions enforced on every run **+ content scan** holds back files with key/token-like content; CI uses stubs |
 | GitHub auth | Deploy key or user/password | OAuth device flow | Fine-grained PAT or **your own GitHub App** (1-hour tokens) |
 | UI | App options | Web UI: sync button, schedules, dated releases | App options + status sensor; review happens on GitHub |
+| Install | Prebuilt image | Built on your box | **Prebuilt image, cosign-signed, with SLSA provenance + SBOM** ([verify](SECURITY.md#verifying-release-images)) |
 
 Pick Git pull if the repo is the only place you edit. Pick GithubConfigSync
 if you want a one-click copy with a UI. Pick HA GitOps if you edit in the
@@ -104,7 +105,7 @@ column says where.
 
 | Step | What to do | Tested by |
 |---|---|---|
-| 1 | Add this repository to the App store (badge above) and install **HA GitOps** | `Add-on Lint` (manifest), `Build (amd64 smoke)` (image builds, Trivy clean) |
+| 1 | Add this repository to the App store (badge above) and install **HA GitOps** | `Add-on Lint` (manifest), `Build (amd64 smoke)` and `Build (aarch64 smoke)` (image builds, Trivy clean); the installed image is the signed release build |
 | 2 | Create a GitHub repo (private recommended) and a fine-grained PAT with *Contents* and *Pull requests* read/write on it, or your own [GitHub App](gitops_backup/DOCS.md#use-a-github-app-instead-of-a-pat) for 1-hour tokens | `test_app_auth_mints_scoped_token_and_uses_it` |
 | 3 | Configure the app with `dry_run: true`, start it, read `gitops_backup.log` | `self_check.sh` §1 (dry-run bootstrap: `.gitignore` seeded, status `success:dry_run:bootstrap`) |
 | 4 | Set `dry_run: false`, restart: the first run pushes the initial import | `self_check.sh` §2 (import pushed, `secrets.yaml` and the token stay off git) |
@@ -203,7 +204,10 @@ the last backup is uncommitted drift and would be wiped.
   [zizmor](https://docs.zizmor.sh) on every PR, the Python and workflow code
   by CodeQL, the built image by Trivy (CRITICAL/HIGH, fixed only), and the
   repo by [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/askb/ha-gitops)
-  weekly. Report vulnerabilities per [SECURITY.md](SECURITY.md).
+  weekly. The image you install is built by the release workflow, not on
+  your box: Trivy-gated, cosign-signed, with SLSA build provenance and an
+  SPDX SBOM ([verify it](SECURITY.md#verifying-release-images)). Report
+  vulnerabilities per [SECURITY.md](SECURITY.md).
 - **This is change tracking, not disaster recovery** — pair it with HA's
   native encrypted backups + the Google Drive Backup app for full system
   state (`secrets.yaml`, `.storage/`, databases, apps). See the app

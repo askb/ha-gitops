@@ -157,15 +157,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      # The release builds from the Dockerfile's BUILD_FROM default, so it
+      # must stay pinned by digest.
+      - name: Check base image pin
+        run: |
+          if ! grep -qE '^ARG BUILD_FROM=[^ ]+@sha256:[a-f0-9]{64}$' gitops_backup/Dockerfile; then
+            echo "::error::Dockerfile BUILD_FROM default must be pinned by @sha256 digest"
+            exit 1
+          fi
       - name: Build app image
         run: |
-          docker build \
-            --build-arg BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.24 \
+          docker build --platform linux/amd64 \
             -t gitops-backup:test ./gitops_backup
       - name: Smoke — binaries present
         run: |
           docker run --rm --entrypoint sh gitops-backup:test \
-            -c "command -v git && python3 -m py_compile /app/gitops_backup.py"
+            -c "command -v git && command -v openssl && python3 -m py_compile /app/gitops_backup.py"
       - name: Trivy — image vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
@@ -174,6 +181,49 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
           # tempio ships in the HA base image; not ours to patch.
+          skip-files: /usr/bin/tempio
+
+  build-aarch64:
+    name: Build (aarch64 smoke)
+    # Same build, smoke test and Trivy gate as the release runs for aarch64,
+    # on the same native arm64 runner, so an arch-specific failure shows up
+    # here rather than after tagging.
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            release-assets.githubusercontent.com:443
+            objects.githubusercontent.com:443
+            ghcr.io:443
+            pkg-containers.githubusercontent.com:443
+            raw.githubusercontent.com:443
+            dl-cdn.alpinelinux.org:443
+            mirror.gcr.io:443
+            get.trivy.dev:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build app image
+        run: |
+          docker build --platform linux/arm64 \
+            -t gitops-backup:test-aarch64 ./gitops_backup
+      - name: Smoke — binaries present
+        run: |
+          docker run --rm --entrypoint sh gitops-backup:test-aarch64 -c \
+            'test "$(uname -m)" = aarch64 && command -v git && command -v openssl \
+              && python3 -m py_compile /app/gitops_backup.py'
+      - name: Trivy — image vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          image-ref: gitops-backup:test-aarch64
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
           skip-files: /usr/bin/tempio
 
   template-gate:
