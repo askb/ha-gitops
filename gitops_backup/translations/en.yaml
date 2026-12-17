@@ -9,7 +9,18 @@ configuration:
     name: GitHub token
     description: >-
       Fine-grained PAT with Contents and Pull requests read/write on the
-      repository.
+      repository. Leave empty when using a GitHub App instead.
+  github_app_id:
+    name: GitHub App ID (optional)
+    description: >-
+      App ID or Client ID of your own GitHub App, installed on the backup
+      repository only. When set, each run mints a 1-hour token instead of
+      using github_token.
+  github_app_private_key:
+    name: GitHub App private key (optional)
+    description: >-
+      The app's private key (.pem). Pasting it into this single-line field
+      is fine; line breaks are restored.
   base_branch:
     name: Base branch
     description: Branch the backup pull requests target.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0
+
+- Auth: optional GitHub App instead of a PAT (`github_app_id`,
+  `github_app_private_key`). Each run mints a 1-hour installation token
+  scoped to the backup repository with Contents and Pull requests write
+  only; the JWT is signed by the openssl CLI with the key on stdin, never
+  on disk. The PAT path is unchanged.
+
 ## 0.5.3
 
 - Fix: a merged dashboard change now reaches browsers that already have

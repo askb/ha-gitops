@@ -32,12 +32,20 @@ spec.loader.exec_module(gb)
 
 
 class FakeGitHub(HTTPServer):
-    """Records POST /pulls and serves the configured open PR list."""
+    """Records POST /pulls and serves the configured open PR list.
+
+    Also plays the GitHub App endpoints: the repo installation lookup and the
+    installation access-token exchange. Every request's Authorization header
+    is recorded so tests can check which credential was used where.
+    """
 
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
         self.open_prs: list[dict[str, Any]] = []
         self.created: list[dict[str, Any]] = []
+        self.requests: list[tuple[str, str, str]] = []  # (method, path, Authorization)
+        self.app_installed = True
+        self.token_requests: list[dict[str, Any]] = []
         self.url = f"http://127.0.0.1:{self.server_port}"
 
 
@@ -55,15 +63,26 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _record(self) -> None:
+        self.server.requests.append((self.command, self.path, self.headers.get("Authorization", "")))
+
     def do_GET(self) -> None:  # noqa: N802 - http.server API
+        self._record()
         if self.path.startswith("/repos/local/test/pulls"):
             self._send(200, self.server.open_prs)
+        elif self.path == "/repos/local/test/installation" and self.server.app_installed:
+            self._send(200, {"id": 4242})
         else:
             self._send(404, {"message": "Not Found"})
 
     def do_POST(self) -> None:  # noqa: N802 - http.server API
+        self._record()
         length = int(self.headers.get("Content-Length", "0"))
         payload = json.loads(self.rfile.read(length))
+        if self.path == "/app/installations/4242/access_tokens":
+            self.server.token_requests.append(payload)
+            self._send(201, {"token": "ghs_" + "i" * 36, "expires_at": "2026-12-17T12:00:00Z"})
+            return
         self.server.created.append(payload)
         self._send(201, {"html_url": f"https://github.com/local/test/pull/{len(self.server.created)}"})
 
@@ -271,7 +290,7 @@ def test_foreign_open_pr_is_ignored(env: dict[str, str], github: FakeGitHub) -> 
 def test_missing_token_is_config_error(env: dict[str, str]) -> None:
     write_options(env, github_token="")
     assert run(env) == 1
-    assert status(env) == "error:config:github_repo and github_token are required"
+    assert status(env) == "error:config:github_repo and github_token or a GitHub App are required"
 
 
 # -- unit -------------------------------------------------------------------
@@ -499,3 +518,89 @@ def test_no_merge_means_no_home_assistant_calls(env: dict[str, str], ha: FakeHA)
 
     assert run(env) == 0 and status(env) == "success:no_changes:"
     assert ha.services == [] and ha.tokens == []
+
+
+# -- GitHub App auth --------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def app_key(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path]:
+    """A throwaway RSA key (PEM text) and its public half on disk."""
+    d = tmp_path_factory.mktemp("appkey")
+    subprocess.run(["openssl", "genrsa", "-out", str(d / "key.pem"), "2048"], check=True, capture_output=True)
+    subprocess.run(
+        ["openssl", "rsa", "-in", str(d / "key.pem"), "-pubout", "-out", str(d / "pub.pem")],
+        check=True,
+        capture_output=True,
+    )
+    return (d / "key.pem").read_text(), d / "pub.pem"
+
+
+def _b64url_decode(part: str) -> bytes:
+    return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
+
+
+def test_app_auth_mints_scoped_token_and_uses_it(
+    env: dict[str, str], github: FakeGitHub, app_key: tuple[str, Path], tmp_path: Path
+) -> None:
+    pem, pub = app_key
+    # Pasted into the UI's single-line password field: newlines became spaces.
+    one_line = " ".join(pem.split("\n"))
+    write_options(env, github_token="", github_app_id="Iv23liTEST", github_app_private_key=one_line)
+    assert run(env) == 0  # bootstrap
+    (Path(env["CONFIG_DIR"]) / "configuration.yaml").write_text("a: 2\n")
+    assert run(env) == 0
+    assert status(env).startswith("success:pr_created:")
+
+    # The JWT is RS256-signed by the app key, issued by the app, and short-lived.
+    jwt = next(a.removeprefix("Bearer ") for _, path, a in github.requests if path.endswith("/installation"))
+    header, claims, sig = jwt.split(".")
+    (tmp_path / "in").write_bytes(f"{header}.{claims}".encode())
+    (tmp_path / "sig").write_bytes(_b64url_decode(sig))
+    verify = ["openssl", "dgst", "-sha256", "-verify", str(pub), "-signature", str(tmp_path / "sig")]
+    subprocess.run([*verify, str(tmp_path / "in")], check=True, capture_output=True)
+    assert json.loads(_b64url_decode(header)) == {"alg": "RS256", "typ": "JWT"}
+    body = json.loads(_b64url_decode(claims))
+    assert body["iss"] == "Iv23liTEST"
+    assert 0 < body["exp"] - body["iat"] <= 600
+
+    # Token scoped down to the one repo and the two permissions the app needs.
+    assert github.token_requests[-1] == {
+        "repositories": ["test"],
+        "permissions": {"contents": "write", "pull_requests": "write"},
+    }
+    # Repo API calls use the installation token, never the JWT.
+    repo_auth = {a for m, p, a in github.requests if p.startswith("/repos/local/test/pulls")}
+    assert repo_auth == {"token ghs_" + "i" * 36}
+    assert "ghs_" not in (Path(env["CONFIG_DIR"]) / ".git" / "config").read_text()
+
+
+def test_app_not_installed_on_repo_is_reported(
+    env: dict[str, str], github: FakeGitHub, app_key: tuple[str, Path]
+) -> None:
+    github.app_installed = False
+    write_options(env, github_token="", github_app_id="123", github_app_private_key=app_key[0])
+    assert run(env) == 1
+    assert status(env) == "error:app_auth:GitHub App 123 is not installed on local/test"
+    assert not github.token_requests
+
+
+def test_app_with_unusable_key_is_reported(env: dict[str, str], github: FakeGitHub) -> None:
+    write_options(env, github_token="", github_app_id="123", github_app_private_key="not a key")
+    assert run(env) == 1
+    assert status(env) == "error:app_auth:github_app_private_key is not a valid PEM private key"
+    assert not github.requests
+
+
+def test_normalize_pem_accepts_every_paste_shape(app_key: tuple[str, Path]) -> None:
+    pem = app_key[0]
+    canonical = gb.normalize_pem(pem)
+    assert canonical.startswith("-----BEGIN ") and canonical.endswith("-----\n")
+    for pasted in (
+        " ".join(pem.split("\n")),  # single-line UI field
+        pem.replace("\n", "\\n"),  # literal backslash-n
+        base64.b64encode(pem.encode()).decode(),  # whole file base64-encoded
+    ):
+        assert gb.normalize_pem(pasted) == canonical
+    with pytest.raises(ValueError):
+        gb.normalize_pem("-----BEGIN " + "PRIVATE KEY----- truncated")

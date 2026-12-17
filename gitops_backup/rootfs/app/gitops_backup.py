@@ -11,7 +11,8 @@ Workflow (never pushes to the base branch after bootstrap):
 
 Status file (.gitops_backup_status, gitignored) format: <status>:<detail>:<extra>
 
-Stdlib only: the image ships python3 and git, nothing else.
+Stdlib only: the image ships python3, git and the openssl CLI (GitHub App
+JWT signing), nothing else.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -156,6 +158,10 @@ class Config:
     config_dir: Path
     api_url: str
     supervisor_url: str = "http://supervisor"
+    # GitHub App auth (optional, preferred over github_token when set): the
+    # App ID or Client ID, and the app's private key (PEM).
+    github_app_id: str = ""
+    github_app_private_key: str = ""
 
     @classmethod
     def load(cls, options_path: Path, config_dir: Path) -> Config:
@@ -173,6 +179,8 @@ class Config:
             config_dir=config_dir,
             api_url=os.environ.get("GITHUB_API_URL", "https://api.github.com"),
             supervisor_url=os.environ.get("SUPERVISOR_URL", "http://supervisor"),
+            github_app_id=str(opts.get("github_app_id") or "").strip(),
+            github_app_private_key=opts.get("github_app_private_key") or "",
         )
 
     def __post_init__(self) -> None:
@@ -196,6 +204,55 @@ class Config:
     @property
     def status_file(self) -> Path:
         return self.config_dir / ".gitops_backup_status"
+
+
+def normalize_pem(raw: str) -> str:
+    """Rebuild a PEM key however it was pasted into the app options.
+
+    A multi-line key survives the YAML editor, but the UI's single-line
+    password field turns newlines into spaces, and some people paste it with
+    literal ``\\n`` or base64-encode the whole file. All of those collapse to
+    the same canonical PEM here.
+    """
+    text = raw.strip().replace("\\n", "\n")
+    if "-----BEGIN" not in text:
+        try:
+            text = base64.b64decode("".join(text.split()), validate=True).decode()
+        except (ValueError, UnicodeDecodeError):
+            text = ""
+    m = re.search(r"-----BEGIN ([A-Z ]+)-----(.*?)-----END \1-----", text, re.S)
+    if not m:
+        raise ValueError("github_app_private_key is not a PEM private key")
+    body = "".join(m.group(2).split())
+    wrapped = "\n".join(body[i : i + 64] for i in range(0, len(body), 64))
+    return f"-----BEGIN {m.group(1)}-----\n{wrapped}\n-----END {m.group(1)}-----\n"
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def app_jwt(app_id: str, pem: str, now: int) -> str:
+    """RS256 JWT that authenticates as the GitHub App itself (max 10 min).
+
+    Signed by the openssl CLI with the key fed on stdin, so the key is never
+    written to disk; only the (public) signing input goes to a temp file.
+    """
+    claims = {"iat": now - 60, "exp": now + 540, "iss": app_id}  # iat backdated for clock skew
+    signing_input = ".".join(
+        _b64url(json.dumps(part, separators=(",", ":")).encode())
+        for part in ({"alg": "RS256", "typ": "JWT"}, claims)
+    )
+    with tempfile.NamedTemporaryFile() as data:
+        data.write(signing_input.encode())
+        data.flush()
+        sig = subprocess.run(
+            ["openssl", "dgst", "-sha256", "-binary", "-sign", "/dev/stdin", data.name],
+            input=pem.encode(),
+            capture_output=True,
+            check=True,
+        ).stdout
+    return f"{signing_input}.{_b64url(sig)}"
 
 
 class HAWebSocket:
@@ -280,10 +337,14 @@ class Backup:
 
     def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
+        self.set_token(cfg.github_token)
+
+    def set_token(self, token: str) -> None:
         # Token-less remote: the token is never written to .git/config
         # (readable by every app with config access and captured in HA full
         # backups). Each network call gets it via a one-shot http.extraheader.
-        auth = base64.b64encode(f"x-access-token:{cfg.github_token}".encode()).decode()
+        self.token = token
+        auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
         self._auth_cfg = ["-c", f"http.extraheader=AUTHORIZATION: basic {auth}"]
 
     # -- primitives -----------------------------------------------------
@@ -317,15 +378,19 @@ class Backup:
             lines = self.cfg.log_file.read_text().splitlines(keepends=True)
             self.cfg.log_file.write_text("".join(lines[-MAX_LOG_LINES:]))
 
-    def api_call(self, method: str, path: str, body: dict[str, str] | None = None) -> object | None:
-        """GitHub REST call; None on any HTTP/network error (callers fail soft)."""
+    def api_call(self, method: str, path: str, body: dict[str, object] | None = None) -> object | None:
+        """GitHub REST call on the repo; None on any HTTP/network error (callers fail soft)."""
+        return self._request(method, self.cfg.api + path, f"token {self.token}", body)
+
+    @staticmethod
+    def _request(method: str, url: str, authorization: str, body: dict[str, object] | None) -> object | None:
         req = urllib.request.Request(  # noqa: S310 - scheme checked in Config
-            self.cfg.api + path,
+            url,
             method=method,
             data=json.dumps(body).encode() if body is not None else None,
             headers={
-                "Authorization": f"token {self.cfg.github_token}",
-                "Accept": "application/vnd.github.v3+json",
+                "Authorization": authorization,
+                "Accept": "application/vnd.github+json",
                 "Content-Type": "application/json",
             },
         )
@@ -335,6 +400,46 @@ class Backup:
                 return data
         except (urllib.error.URLError, OSError, ValueError):
             return None
+
+    def app_installation_token(self) -> str:
+        """Mint a 1-hour installation token for the GitHub App.
+
+        Scoped down to the one backup repository and the two permissions the
+        app uses, whatever the installation itself was granted. Empty string
+        (status written) on failure.
+        """
+        cfg = self.cfg
+        try:
+            jwt = app_jwt(cfg.github_app_id, normalize_pem(cfg.github_app_private_key), int(time.time()))
+        except (ValueError, OSError, subprocess.CalledProcessError):
+            self.write_status("error", "app_auth", "github_app_private_key is not a valid PEM private key")
+            return ""
+        bearer = f"Bearer {jwt}"
+        inst = self._request("GET", f"{cfg.api}/installation", bearer, None)
+        if not isinstance(inst, dict) or not isinstance(inst.get("id"), int):
+            self.write_status(
+                "error", "app_auth", f"GitHub App {cfg.github_app_id} is not installed on {cfg.github_repo}"
+            )
+            return ""
+        tok = self._request(
+            "POST",
+            f"{cfg.api_url}/app/installations/{inst['id']}/access_tokens",
+            bearer,
+            {
+                "repositories": [cfg.github_repo.split("/", 1)[1]],
+                "permissions": {"contents": "write", "pull_requests": "write"},
+            },
+        )
+        if not isinstance(tok, dict) or not isinstance(tok.get("token"), str):
+            self.write_status(
+                "error",
+                "app_auth",
+                "installation token refused: grant the app Contents and Pull requests read/write",
+            )
+            return ""
+        token: str = tok["token"]
+        self.log(f"Authenticated as GitHub App {cfg.github_app_id}; token expires {tok.get('expires_at')}")
+        return token
 
     # -- HA integration -------------------------------------------------
 
@@ -564,9 +669,16 @@ class Backup:
 
     def run(self) -> int:
         cfg = self.cfg
-        if not cfg.github_repo or not cfg.github_token:
-            self.write_status("error", "config", "github_repo and github_token are required")
+        if not cfg.github_repo or not (cfg.github_token or cfg.github_app_id):
+            self.write_status("error", "config", "github_repo and github_token or a GitHub App are required")
             return 1
+        if cfg.github_app_id:
+            if cfg.github_token:
+                self.log("GitHub App configured; github_token is ignored")
+            token = self.app_installation_token()
+            if not token:
+                return 1
+            self.set_token(token)
 
         self.git("config", "--global", "--add", "safe.directory", str(cfg.config_dir))
         self.git("config", "--global", "user.name", cfg.commit_name)
