@@ -105,7 +105,7 @@ column says where.
 
 | Step | What to do | Tested by |
 |---|---|---|
-| 1 | Add this repository to the App store (badge above) and install **HA GitOps** | `Add-on Lint` (manifest), `Build (amd64 smoke)` and `Build (aarch64 smoke, QEMU)` (image builds, Trivy clean); the installed image is the signed release build |
+| 1 | Add this repository to the App store (badge above) and install **HA GitOps** | `Add-on Lint` (manifest), `Build (amd64 smoke)` and `Build (aarch64 smoke)` (image builds, Trivy clean); the installed image is the signed release build |
 | 2 | Create a GitHub repo (private recommended) and a fine-grained PAT with *Contents* and *Pull requests* read/write on it, or your own [GitHub App](gitops_backup/DOCS.md#use-a-github-app-instead-of-a-pat) for 1-hour tokens | `test_app_auth_mints_scoped_token_and_uses_it` |
 | 3 | Configure the app with `dry_run: true`, start it, read `gitops_backup.log` | `self_check.sh` §1 (dry-run bootstrap: `.gitignore` seeded, status `success:dry_run:bootstrap`) |
 | 4 | Set `dry_run: false`, restart: the first run pushes the initial import | `self_check.sh` §2 (import pushed, `secrets.yaml` and the token stay off git) |

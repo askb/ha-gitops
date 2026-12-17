@@ -82,7 +82,7 @@ from the release PR **before** it is merged:
    point the pin in `template/workflows/validate-ha-config.yaml` at a
    `main` commit that has it; the release refuses to run otherwise.
 2. Bring the PR up to date with `main` and wait for CI, including
-   `Build (aarch64 smoke, QEMU)`.
+   `Build (aarch64 smoke)`.
 3. Tag the PR's head commit and push the tag:
    `git tag -s vX.Y.Z <head-sha> -m vX.Y.Z && git push origin vX.Y.Z`.
 4. Watch the Release workflow. It checks the tag against `config.json`,

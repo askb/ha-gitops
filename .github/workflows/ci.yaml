@@ -184,15 +184,13 @@ jobs:
           skip-files: /usr/bin/tempio
 
   build-aarch64:
-    name: Build (aarch64 smoke, QEMU)
+    name: Build (aarch64 smoke)
     # Same build, smoke test and Trivy gate as the release runs for aarch64,
-    # so an arch-specific failure shows up here rather than after tagging.
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # on the same native arm64 runner, so an arch-specific failure shows up
+    # here rather than after tagging.
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 15
     steps:
-      # The amd64 build's list, plus Docker Hub for setup-qemu's
-      # tonistiigi/binfmt image (dockerd also fetches Docker's sigstore TUF
-      # root while pulling it; layers come from either blob CDN).
       - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: block
@@ -207,26 +205,18 @@ jobs:
             dl-cdn.alpinelinux.org:443
             mirror.gcr.io:443
             get.trivy.dev:443
-            registry-1.docker.io:443
-            auth.docker.io:443
-            production.cloudfront.docker.com:443
-            production.cloudflare.docker.com:443
-            tuf-repo-cdn.sigstore.dev:443
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
-        with:
-          platforms: arm64
       - name: Build app image
         run: |
           docker build --platform linux/arm64 \
             -t gitops-backup:test-aarch64 ./gitops_backup
       - name: Smoke — binaries present
         run: |
-          docker run --rm --platform linux/arm64 --entrypoint sh \
-            gitops-backup:test-aarch64 \
-            -c "uname -m && command -v git && command -v openssl && python3 -m py_compile /app/gitops_backup.py"
+          docker run --rm --entrypoint sh gitops-backup:test-aarch64 -c \
+            'test "$(uname -m)" = aarch64 && command -v git && command -v openssl \
+              && python3 -m py_compile /app/gitops_backup.py'
       - name: Trivy — image vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:

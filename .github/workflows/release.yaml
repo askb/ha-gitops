@@ -34,7 +34,7 @@ jobs:
       contents: read  # checkout only
     outputs:
       version: ${{ steps.version.outputs.version }}
-      archs: ${{ steps.version.outputs.archs }}
+      matrix: ${{ steps.version.outputs.matrix }}
       gate-sha: ${{ steps.pin.outputs.sha }}
     steps:
       - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
@@ -66,9 +66,15 @@ jobs:
             echo "::error::config.json image must contain {arch}"
             exit 1
           fi
+          # Each arch builds natively on its own runner: no QEMU, and no
+          # BuildKit or binfmt images pulled from Docker Hub.
+          matrix=$(jq -c '[.arch[] |
+            if . == "amd64" then {arch: ., runner: "ubuntu-latest", platform: "linux/amd64"}
+            elif . == "aarch64" then {arch: ., runner: "ubuntu-26.04-arm", platform: "linux/arm64"}
+            else error("no runner mapping for arch \(.)") end]' gitops_backup/config.json)
           {
             echo "version=${version}"
-            echo "archs=$(jq -c '.arch' gitops_backup/config.json)"
+            echo "matrix=${matrix}"
           } >> "$GITHUB_OUTPUT"
 
       # The template users copy pins the reusable gate to a commit that is
@@ -99,7 +105,7 @@ jobs:
   image:
     name: Image (${{ matrix.arch }})
     needs: prepare
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
       contents: read  # checkout
@@ -113,15 +119,14 @@ jobs:
       # every arch is pushed, signed and attested.
       fail-fast: false
       matrix:
-        arch: ${{ fromJSON(needs.prepare.outputs.archs) }}
+        include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     env:
       ARCH: ${{ matrix.arch }}
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
-      # From a rehearsal run in audit mode: Docker Hub (QEMU's binfmt and
-      # BuildKit images; both blob CDNs Docker uses), GHCR, Alpine, Trivy and
-      # its DB, cosign/syft downloads, and Sigstore (Fulcio, Rekor, TSA, TUF;
-      # GitHub's TUF root and attestation store for `gh attestation verify`).
+      # From rehearsal runs: GHCR, Alpine, Trivy and its DB, cosign/syft
+      # downloads, and Sigstore (Fulcio, Rekor, TSA, TUF; GitHub's TUF root
+      # and attestation store for `gh attestation verify`).
       - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: block
@@ -132,10 +137,6 @@ jobs:
             raw.githubusercontent.com:443
             ghcr.io:443
             pkg-containers.githubusercontent.com:443
-            registry-1.docker.io:443
-            auth.docker.io:443
-            production.cloudfront.docker.com:443
-            production.cloudflare.docker.com:443
             dl-cdn.alpinelinux.org:443
             get.trivy.dev:443
             mirror.gcr.io:443
@@ -152,34 +153,26 @@ jobs:
 
       # The base image is the digest-pinned multi-arch BUILD_FROM default in
       # the Dockerfile; the platform picks its manifest.
-      - name: Resolve platform and target name
+      - name: Resolve target name
         id: meta
         run: |
-          case "$ARCH" in
-            amd64) platform=linux/amd64 ;;
-            aarch64) platform=linux/arm64 ;;
-            *) echo "::error::no platform mapping for ${ARCH}"; exit 1 ;;
-          esac
           image=$(jq -r '.image' gitops_backup/config.json)
           {
-            echo "platform=${platform}"
             echo "image=${image//\{arch\}/$ARCH}"
             # Image timestamps from the commit, not the wall clock.
             echo "epoch=$(git log -1 --format=%ct)"
           } >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
-
-      # Build once into the local daemon and scan it before anything is
-      # pushed. The push build below reuses this builder's layer cache.
+      # Build once into the local daemon (buildx's default docker driver) and
+      # scan it before anything is pushed. The push build below reuses the
+      # daemon's layer cache, so it pushes the layers that were scanned.
       - name: Build for scan
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         env:
           SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
         with:
           context: ./gitops_backup
-          platforms: ${{ steps.meta.outputs.platform }}
+          platforms: ${{ matrix.platform }}
           load: true
           push: false
           provenance: false
@@ -212,7 +205,7 @@ jobs:
           SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
         with:
           context: ./gitops_backup
-          platforms: ${{ steps.meta.outputs.platform }}
+          platforms: ${{ matrix.platform }}
           push: true
           provenance: false
           sbom: false
