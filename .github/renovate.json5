@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 Anil Belur
+//
+// Renovate covers what Dependabot cannot see; Dependabot keeps owning the
+// action pins in .github/workflows (see dependabot.yaml), so the two never
+// open competing PRs for the same line.
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: ["config:recommended", ":semanticCommitTypeAll(chore)"],
+  // The repo enforces DCO on every commit, bots included.
+  commitBody: "Signed-off-by: {{{gitAuthor}}}",
+  labels: ["dependencies"],
+  "pre-commit": {
+    enabled: true,
+  },
+  // The copy-into-your-repo template is not under .github/workflows/.
+  "github-actions": {
+    managerFilePatterns: ["/^template/workflows/[^/]+\\.ya?ml$/"],
+  },
+  customManagers: [
+    {
+      customType: "regex",
+      description: "`# renovate:` annotated pins: HA version + digest, Alpine packages, tool versions",
+      managerFilePatterns: [
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/",
+        "/^gitops_backup/Dockerfile$/",
+      ],
+      matchStrings: [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: versioning=(?<versioning>\\S+))?\\s*\\n\\s*(?:ARG\\s+)?[A-Za-z0-9_-]+[:=]\\s*\"?(?<currentValue>[^\"@\\s]+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?\"?",
+      ],
+    },
+    {
+      customType: "regex",
+      description: "Per-arch base images in build.json (Supervisor build format)",
+      managerFilePatterns: ["/^gitops_backup/build\\.json$/"],
+      matchStrings: [
+        "\"(?<depName>ghcr\\.io/home-assistant/[a-z0-9]+-base):(?<currentValue>[0-9.]+)@(?<currentDigest>sha256:[a-f0-9]{64})\"",
+      ],
+      datasourceTemplate: "docker",
+    },
+  ],
+  packageRules: [
+    {
+      description: "Dependabot owns action pins in .github/workflows",
+      matchManagers: ["github-actions"],
+      matchFileNames: [".github/workflows/**"],
+      enabled: false,
+    },
+    {
+      description: "One PR for the base image digest wherever it is pinned (Dockerfile ARG default + build.json)",
+      matchDepNames: ["/^ghcr\\.io/home-assistant/[a-z0-9]+-base$/"],
+      groupName: "Home Assistant base images",
+    },
+    {
+      description: "Alpine package pins move together; the Trivy gate checks the result",
+      matchDatasources: ["repology"],
+      groupName: "Alpine packages",
+    },
+    {
+      matchManagers: ["pre-commit"],
+      groupName: "pre-commit hooks",
+    },
+    {
+      description: "HA gate pin: monthly YYYY.M tags only (the floating tag + digest picks up patch releases)",
+      matchDepNames: ["ghcr.io/home-assistant/home-assistant"],
+      versioning: "regex:^(?<major>\\d{4})\\.(?<minor>\\d{1,2})$",
+      commitMessageTopic: "Home Assistant gate pin",
+    },
+    {
+      description: "Same 7-day cooldown Dependabot uses, where release dates exist",
+      matchDatasources: ["github-tags", "github-releases", "pypi"],
+      minimumReleaseAge: "7 days",
+    },
+  ],
+}
