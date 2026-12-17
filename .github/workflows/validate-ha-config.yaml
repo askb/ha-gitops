@@ -1,0 +1,214 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Anil Belur
+---
+# Reusable: the "gate" half of HA GitOps. Validates a Home Assistant config
+# repository before a backup PR can merge: yamllint, the HA config check
+# against a pinned version (plus a non-blocking `stable` early-warning leg)
+# and a smoke boot of the pinned HA container with the config.
+#
+# Call it from YOUR config repo with template/workflows/validate-ha-config.yaml
+# (pinned to a commit SHA). This repo's CI calls it against
+# tests/fixtures/ha-config on every PR, so the gate users run is tested here.
+name: Validate HA Config
+
+"on":
+  workflow_call:
+    inputs:
+      config-path:
+        description: Directory holding configuration.yaml, relative to the repo root.
+        type: string
+        default: "."
+      ha-version:
+        description: >-
+          Home Assistant version for the required gate, e.g. "2026.12". Empty
+          uses the version and image digest pinned by this workflow.
+        type: string
+        default: ""
+      secret-stubs:
+        description: >-
+          Content written to secrets.yaml when the repo has none: one stub line
+          per `!secret` key the config references. Never put real secrets here.
+        type: string
+        default: |
+          example_url: "http://localhost:8123"
+      stable-leg:
+        description: Also check against the current stable release (non-blocking).
+        type: boolean
+        default: true
+      smoke-boot:
+        description: Boot the pinned HA container with the config.
+        type: boolean
+        default: true
+      egress-policy:
+        description: >-
+          harden-runner egress policy: audit (default) or block. Only effective
+          in public repos; in private repos harden-runner is a no-op unless
+          your account has a StepSecurity subscription.
+        type: string
+        default: audit
+      allowed-endpoints:
+        description: >-
+          Extra host:port entries allowed when egress-policy is block, on top
+          of GitHub and ghcr.io (e.g. pypi.org:443 for custom components).
+        type: string
+        default: ""
+
+permissions: {}
+
+env:
+  # The required gate. Tag and digest move together (Renovate); the digest
+  # makes a re-run of the same commit check against the same image.
+  # renovate: datasource=docker depName=ghcr.io/home-assistant/home-assistant
+  HA_PINNED: "2026.12@sha256:03c0f60f78b6957be16883a996aca11ba3b8bb9cdde4110e6f926a85cdcb2c6d"
+
+jobs:
+  yaml-lint:
+    name: YAML Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read  # checkout only
+    steps:
+      - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        with:
+          egress-policy: ${{ inputs.egress-policy }}
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            ${{ inputs.allowed-endpoints }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: yamllint
+        env:
+          CONFIG_PATH: ${{ inputs.config-path }}
+        run: |
+          # yamllint ships with the GitHub-hosted Ubuntu image.
+          yamllint --version
+          yamllint -d "{extends: default, rules: {line-length: disable,
+            truthy: disable}}" "$CONFIG_PATH"
+
+  ha-config-check:
+    name: HA Config Validation (${{ matrix.leg }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read  # checkout only
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: ${{ fromJSON(inputs.stable-leg && '["pinned","stable"]' || '["pinned"]') }}
+    # `stable` is the early warning for the next HA release; only the
+    # pinned leg gates the merge.
+    continue-on-error: ${{ matrix.leg == 'stable' }}
+    steps:
+      - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        with:
+          egress-policy: ${{ inputs.egress-policy }}
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            ghcr.io:443
+            pkg-containers.githubusercontent.com:443
+            ${{ inputs.allowed-endpoints }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve Home Assistant version
+        id: version
+        env:
+          LEG: ${{ matrix.leg }}
+          HA_VERSION: ${{ inputs.ha-version }}
+        run: |
+          if [ "$LEG" = "stable" ]; then
+            version=stable
+          else
+            version="${HA_VERSION:-$HA_PINNED}"
+          fi
+          echo "Checking against ghcr.io/home-assistant/home-assistant:${version}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Write stub secrets.yaml
+        env:
+          CONFIG_PATH: ${{ inputs.config-path }}
+          SECRET_STUBS: ${{ inputs.secret-stubs }}
+        run: |
+          # CI never sees real secrets. An existing secrets.yaml in the repo
+          # (which should not happen) is left alone.
+          if [ ! -f "$CONFIG_PATH/secrets.yaml" ]; then
+            printf '%s\n' "$SECRET_STUBS" > "$CONFIG_PATH/secrets.yaml"
+          fi
+
+      - name: Validate HA configuration
+        uses: frenck/action-home-assistant@941d5d917f4c1c7a7e7d4087526daf90d53f4437  # v1.4.1
+        with:
+          path: ${{ inputs.config-path }}
+          secrets: ""
+          version: ${{ steps.version.outputs.version }}
+
+  ha-smoke-boot:
+    name: HA Smoke Boot
+    if: inputs.smoke-boot
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read  # checkout only
+    steps:
+      - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        with:
+          egress-policy: ${{ inputs.egress-policy }}
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            ghcr.io:443
+            pkg-containers.githubusercontent.com:443
+            ${{ inputs.allowed-endpoints }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Write stub secrets.yaml
+        env:
+          CONFIG_PATH: ${{ inputs.config-path }}
+          SECRET_STUBS: ${{ inputs.secret-stubs }}
+        run: |
+          if [ ! -f "$CONFIG_PATH/secrets.yaml" ]; then
+            printf '%s\n' "$SECRET_STUBS" > "$CONFIG_PATH/secrets.yaml"
+          fi
+
+      - name: Boot Home Assistant with this config
+        env:
+          CONFIG_PATH: ${{ inputs.config-path }}
+          HA_VERSION: ${{ inputs.ha-version }}
+        run: |
+          # Pass = frontend answers HTTP AND no "Invalid config" in the log.
+          # Setup failures for LAN devices unreachable from CI are expected
+          # and only reported.
+          image="ghcr.io/home-assistant/home-assistant:${HA_VERSION:-$HA_PINNED}"
+          echo "Booting ${image}"
+          docker run -d --name ha \
+            -v "$(realpath "$CONFIG_PATH"):/config" \
+            -p 8123:8123 \
+            "$image"
+          up=false
+          for _ in $(seq 1 90); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8123/ || true)
+            if [ "$code" = "200" ] || [ "$code" = "302" ]; then up=true; break; fi
+            sleep 5
+          done
+          docker logs ha > boot.log 2>&1
+          if [ "$up" != "true" ]; then
+            echo "::error::Home Assistant did not come up within the window"
+            tail -80 boot.log
+            exit 1
+          fi
+          if grep -E "Invalid config" boot.log; then
+            echo "::error::Invalid config detected during boot"
+            exit 1
+          fi
+          echo "HA booted and answered HTTP with this config"
+
+      - name: Cleanup
+        if: always()
+        run: docker rm -f ha 2>/dev/null || true

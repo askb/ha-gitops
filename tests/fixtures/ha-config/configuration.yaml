@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Anil Belur
+#
+# Minimal Home Assistant config. CI runs the reusable validation workflow
+# (.github/workflows/validate-ha-config.yaml) against this directory, so the
+# exact gate users get is exercised on every PR: yamllint, the HA config
+# check and a smoke boot. secrets.yaml is deliberately absent; the workflow
+# writes the stub for `example_url`.
+---
+homeassistant:
+  name: HA GitOps CI fixture
+  unit_system: metric
+  time_zone: UTC
+  latitude: 0
+  longitude: 0
+  elevation: 0
+
+http:
+frontend:
+
+automation: !include automations.yaml
+script: !include scripts.yaml
+
+input_boolean:
+  ci_flag:
+    name: CI flag
+
+rest_command:
+  ping:
+    url: !secret example_url

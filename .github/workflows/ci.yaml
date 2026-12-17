@@ -31,6 +31,7 @@ jobs:
         with:
           # Pinned: "stable" moved to 0.12.0 under us and broke every PR.
           # Keep in step with the shellcheck-py rev in .pre-commit-config.yaml.
+          # renovate: datasource=github-releases depName=koalaman/shellcheck
           version: v0.12.0
         env:
           SHELLCHECK_OPTS: -x
@@ -48,7 +49,8 @@ jobs:
           persist-credentials: false
       - name: yamllint
         run: |
-          pip install --quiet yamllint
+          # yamllint ships with the GitHub-hosted Ubuntu image; no download.
+          yamllint --version
           yamllint .
 
   self-check:
@@ -83,8 +85,19 @@ jobs:
         run: uvx ruff check . && uvx ruff format --check .
       - name: mypy
         run: uvx mypy
-      - name: pytest
-        run: uv run --no-project --with pytest pytest -p no:anyio
+      - name: pytest + coverage
+        env:
+          # renovate: datasource=pypi depName=coverage
+          COVERAGE_VERSION: "7.18.0"
+        run: |
+          # The app runs as a subprocess in most tests; coverage follows it
+          # there via [tool.coverage.run] patch = ["subprocess"]. The gate
+          # (fail_under) lives in pyproject.toml.
+          cov=(uv run --no-project --with "coverage==${COVERAGE_VERSION}")
+          "${cov[@]}" --with pytest coverage run -m pytest -p no:anyio
+          "${cov[@]}" coverage combine -q
+          "${cov[@]}" coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+          "${cov[@]}" coverage report
 
   addon-lint:
     name: Add-on Lint
@@ -131,3 +144,15 @@ jobs:
           exit-code: "1"
           # tempio ships in the HA base image; not ours to patch.
           skip-files: /usr/bin/tempio
+
+  template-gate:
+    name: Template gate (fixture)
+    # Runs the exact reusable workflow users call from their config repo
+    # against tests/fixtures/ha-config, with egress blocked to the built-in
+    # allow-list so that list is proven too.
+    permissions:
+      contents: read  # checkout only
+    uses: $/.github/workflows/validate-ha-config.yaml
+    with:
+      config-path: tests/fixtures/ha-config
+      egress-policy: block

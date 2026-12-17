@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Anil Belur
+---
+- id: ci_fixture_flag
+  alias: CI fixture flag
+  triggers:
+    - trigger: state
+      entity_id: input_boolean.ci_flag
+      to: "on"
+  actions:
+    - action: rest_command.ping
