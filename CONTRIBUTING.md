@@ -21,7 +21,7 @@ user's token or `secrets.yaml`, use private reporting instead (see
 | Path | What it is |
 |------|------------|
 | `gitops_backup/rootfs/app/gitops_backup.py` | The whole app: one stdlib-only Python file |
-| `gitops_backup/{config.json,Dockerfile,build.json}` | App manifest and image |
+| `gitops_backup/{config.json,Dockerfile}` | App manifest and image (built only by the release workflow; Supervisor pulls it) |
 | `tests/self_check.sh` | Behavioural contract: bootstrap, drift, upstream sync, conflict recovery, secrets hygiene (local git only) |
 | `tests/test_gitops_backup.py` | PR flow, GitHub App auth and HA apply paths against fake GitHub/HA APIs |
 | `.github/workflows/validate-ha-config.yaml` | Reusable config gate users call from their config repo |

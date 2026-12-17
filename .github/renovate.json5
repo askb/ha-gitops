@@ -29,15 +29,6 @@
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: versioning=(?<versioning>\\S+))?\\s*\\n\\s*(?:ARG\\s+)?[A-Za-z0-9_-]+[:=]\\s*\"?(?<currentValue>[^\"@\\s]+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?\"?",
       ],
     },
-    {
-      customType: "regex",
-      description: "Per-arch base images in build.json (Supervisor build format)",
-      managerFilePatterns: ["/^gitops_backup/build\\.json$/"],
-      matchStrings: [
-        "\"(?<depName>ghcr\\.io/home-assistant/[a-z0-9]+-base):(?<currentValue>[0-9.]+)@(?<currentDigest>sha256:[a-f0-9]{64})\"",
-      ],
-      datasourceTemplate: "docker",
-    },
   ],
   packageRules: [
     {
@@ -47,9 +38,12 @@
       enabled: false,
     },
     {
-      description: "One PR for the base image digest wherever it is pinned (Dockerfile ARG default + build.json)",
-      matchDepNames: ["/^ghcr\\.io/home-assistant/[a-z0-9]+-base$/"],
-      groupName: "Home Assistant base images",
+      description: "A base tag bump usually means a new Alpine branch",
+      matchDepNames: ["ghcr.io/home-assistant/base"],
+      matchUpdateTypes: ["major", "minor"],
+      prBodyNotes: [
+        "New Alpine branch? Move the `alpine_3_XX/…` repology depNames in `gitops_backup/Dockerfile` to it in this PR.",
+      ],
     },
     {
       description: "Alpine package pins are minor series (apk `~`): compare MAJOR.MINOR only; the Trivy gate checks the result",

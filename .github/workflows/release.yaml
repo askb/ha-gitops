@@ -125,22 +125,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Resolve base image, platform and target name
+      # The base image is the digest-pinned multi-arch BUILD_FROM default in
+      # the Dockerfile; the platform picks its manifest.
+      - name: Resolve platform and target name
         id: meta
         run: |
-          base=$(jq -r --arg a "$ARCH" '.build_from[$a] // empty' gitops_backup/build.json)
           case "$ARCH" in
             amd64) platform=linux/amd64 ;;
             aarch64) platform=linux/arm64 ;;
             *) echo "::error::no platform mapping for ${ARCH}"; exit 1 ;;
           esac
-          if [ -z "$base" ]; then
-            echo "::error::no build_from entry for ${ARCH} in build.json"
-            exit 1
-          fi
           image=$(jq -r '.image' gitops_backup/config.json)
           {
-            echo "base=${base}"
             echo "platform=${platform}"
             echo "image=${image//\{arch\}/$ARCH}"
             # Image timestamps from the commit, not the wall clock.
@@ -159,10 +155,6 @@ jobs:
         with:
           context: ./gitops_backup
           platforms: ${{ steps.meta.outputs.platform }}
-          build-args: |
-            BUILD_FROM=${{ steps.meta.outputs.base }}
-            BUILD_ARCH=${{ matrix.arch }}
-            BUILD_VERSION=${{ env.VERSION }}
           load: true
           push: false
           provenance: false
@@ -196,10 +188,6 @@ jobs:
         with:
           context: ./gitops_backup
           platforms: ${{ steps.meta.outputs.platform }}
-          build-args: |
-            BUILD_FROM=${{ steps.meta.outputs.base }}
-            BUILD_ARCH=${{ matrix.arch }}
-            BUILD_VERSION=${{ env.VERSION }}
           push: true
           provenance: false
           sbom: false

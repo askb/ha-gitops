@@ -157,33 +157,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      # build.json is what the release builds from; the Dockerfile default is
-      # what a bare `docker build` uses. Both must be the same digest pin,
-      # and every arch in config.json needs a pinned base.
-      - name: Check base image pins
-        id: base
+      # The release builds from the Dockerfile's BUILD_FROM default, so it
+      # must stay pinned by digest.
+      - name: Check base image pin
         run: |
-          cd gitops_backup
-          if [ "$(jq -c '.arch | sort' config.json)" != "$(jq -c '.build_from | keys' build.json)" ]; then
-            echo "::error::config.json arch list and build.json build_from keys differ"
+          if ! grep -qE '^ARG BUILD_FROM=[^ ]+@sha256:[a-f0-9]{64}$' gitops_backup/Dockerfile; then
+            echo "::error::Dockerfile BUILD_FROM default must be pinned by @sha256 digest"
             exit 1
           fi
-          if ! jq -e '[.build_from[]] | all(test("@sha256:[a-f0-9]{64}$"))' build.json >/dev/null; then
-            echo "::error::every build.json base must be pinned by @sha256 digest"
-            exit 1
-          fi
-          base=$(jq -r '.build_from.amd64' build.json)
-          default=$(sed -nE 's/^ARG BUILD_FROM=(.+)$/\1/p' Dockerfile)
-          if [ "$base" != "$default" ]; then
-            echo "::error::Dockerfile BUILD_FROM default (${default}) != build.json amd64 (${base})"
-            exit 1
-          fi
-          echo "base=${base}" >> "$GITHUB_OUTPUT"
       - name: Build app image
-        env:
-          BASE: ${{ steps.base.outputs.base }}
         run: |
-          docker build --build-arg BUILD_FROM="$BASE" \
+          docker build --platform linux/amd64 \
             -t gitops-backup:test ./gitops_backup
       - name: Smoke — binaries present
         run: |
@@ -217,8 +201,7 @@ jobs:
           platforms: arm64
       - name: Build app image
         run: |
-          base=$(jq -r '.build_from.aarch64' gitops_backup/build.json)
-          docker build --platform linux/arm64 --build-arg BUILD_FROM="$base" \
+          docker build --platform linux/arm64 \
             -t gitops-backup:test-aarch64 ./gitops_backup
       - name: Smoke — binaries present
         run: |

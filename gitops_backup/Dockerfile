@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Anil Belur
 #
-# Release builds (and Supervisor, for local builds) pass BUILD_FROM from
-# build.json; this default only matters for a bare `docker build`. Both are
-# pinned by digest, and CI fails if they disagree. Renovate bumps the tag and
-# digest in both places in one PR.
-ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.24@sha256:d4d8bc2b0b4b6158a2c8c863f2a4d20e84d98f829724bf34c3b165f8e3cee33f
+# Supervisor installs the prebuilt release image (`image` in config.json);
+# it never builds this file. The base is Home Assistant's multi-arch base
+# image, pinned by the digest of its index: `--platform` selects the
+# amd64 or arm64 manifest under it. CI and the release build use this
+# default; Renovate bumps tag and digest together.
+ARG BUILD_FROM=ghcr.io/home-assistant/base:3.24@sha256:5021aac8a4b7f2a1397e23a9749dfe9f736463ffa471df6b200216c68d530fe6
 FROM ${BUILD_FROM}
 
 # Top-level packages are pinned to a minor series (`~`), not an exact
