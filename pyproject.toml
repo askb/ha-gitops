@@ -17,7 +17,7 @@ addopts = "-q"
 [tool.ruff]
 line-length = 110
 target-version = "py312"
-include = ["gitops_backup/rootfs/app/*.py", "tests/*.py"]
+include = ["gitops_backup/rootfs/app/*.py", "tests/*.py", "tests/fuzz/*.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S", "N", "W"]

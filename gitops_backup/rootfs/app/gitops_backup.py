@@ -90,6 +90,12 @@ CREDENTIAL_DETECTION_RULES: tuple[tuple[str, re.Pattern[bytes]], ...] = (
 )
 CONTENT_SCAN_MAX_BYTES = 1_000_000
 
+
+def find_credential(data: bytes) -> str | None:
+    """Label of the first credential rule that matches ``data``, or None."""
+    return next((label for label, rx in CREDENTIAL_DETECTION_RULES if rx.search(data)), None)
+
+
 SEED_GITIGNORE = """\
 # Secrets and credentials — never commit
 secrets.yaml
@@ -665,13 +671,10 @@ class Backup:
                 continue
             if b"\0" in data[:8000]:
                 continue  # binary; path patterns cover key blobs
-            rule_idx = next(
-                (i for i, (_, rx) in enumerate(CREDENTIAL_DETECTION_RULES) if rx.search(data)), -1
-            )
-            if rule_idx < 0:
+            label = find_credential(data)
+            if label is None:
                 continue
             # Only the rule *label* and path are logged — never the match.
-            label = CREDENTIAL_DETECTION_RULES[rule_idx][0]
             self.log(f"⚠ Secret-like content ({label}) in {rel} — held back from backup")
             self.git("reset", "-q", "--", rel)
             held.append(rel)

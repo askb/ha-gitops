@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Anil Belur
+# libFuzzer dictionary for tests/fuzz/fuzz_gitops_backup.py
+pem_begin="-----BEGIN "
+pem_end="-----END "
+pem_label_tail=" KEY-----"
+pem_private="PRIVATE"
+escaped_newline="\\n"
+yaml_password="password: "
+yaml_api_key="api_key: "
+yaml_secret_ref="!secret "
+jinja_open="{{ "
+gh_classic="ghp_"
+gh_fine_grained="github_pat_"
+aws_key="AKIA"
+slack="xoxb-"
+google="AIza"
+jwt="eyJ"
+newline="\x0a"
