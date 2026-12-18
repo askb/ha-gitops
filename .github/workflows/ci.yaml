@@ -117,6 +117,44 @@ jobs:
           "${cov[@]}" coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
           "${cov[@]}" coverage report
 
+  fuzz:
+    name: Fuzz (atheris)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            release-assets.githubusercontent.com:443
+            objects.githubusercontent.com:443
+            raw.githubusercontent.com:443
+            releases.astral.sh:443
+            pypi.org:443
+            files.pythonhosted.org:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.12"
+      - name: Fuzz the PEM parser and the secret scanner (60 s)
+        env:
+          # renovate: datasource=pypi depName=atheris
+          ATHERIS_VERSION: "3.1.0"
+        run: |
+          # A failure prints the failing input (and its base64) in this log.
+          corpus="$RUNNER_TEMP/corpus"
+          mkdir -p "$corpus"
+          uv run --no-project --with "atheris==${ATHERIS_VERSION}" \
+            python tests/fuzz/fuzz_gitops_backup.py \
+            -dict=tests/fuzz/gitops_backup.dict \
+            -max_total_time=60 -timeout=10 \
+            -artifact_prefix="$RUNNER_TEMP/" \
+            "$corpus" tests/fuzz/seeds
+
   addon-lint:
     name: Add-on Lint
     runs-on: ubuntu-latest
