@@ -151,7 +151,7 @@ jobs:
           uv run --no-project --with "atheris==${ATHERIS_VERSION}" \
             python tests/fuzz/fuzz_gitops_backup.py \
             -dict=tests/fuzz/gitops_backup.dict \
-            -max_total_time=60 -timeout=10 \
+            -max_total_time=60 -timeout=10 -max_len=65536 \
             -artifact_prefix="$RUNNER_TEMP/" \
             "$corpus" tests/fuzz/seeds
 

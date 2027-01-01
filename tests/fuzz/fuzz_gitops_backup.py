@@ -14,7 +14,7 @@
 Run (CI does the same for 60 s; the first directory collects new inputs):
     mkdir -p /tmp/corpus && uv run --no-project --python 3.12 --with atheris \
       python tests/fuzz/fuzz_gitops_backup.py -dict=tests/fuzz/gitops_backup.dict \
-      -max_total_time=60 -timeout=10 /tmp/corpus tests/fuzz/seeds
+      -max_total_time=60 -timeout=10 -max_len=65536 /tmp/corpus tests/fuzz/seeds
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ def check_pem(raw: str) -> None:
 
 
 def check_scanner(prefix: bytes, token: bytes, suffix: bytes) -> None:
-    gb.find_credential(prefix)
+    gb.find_credential(prefix + suffix)  # unplanted, so every rule gets to run
     data = prefix + b"\n" + token + b"\n" + suffix
     assert gb.find_credential(data) is not None, "planted GitHub token not detected"
 

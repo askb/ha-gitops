@@ -17,6 +17,7 @@ import socketserver
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
@@ -608,3 +609,17 @@ def test_normalize_pem_accepts_every_paste_shape(app_key: tuple[str, Path]) -> N
         assert gb.normalize_pem(pasted) == canonical
     with pytest.raises(ValueError):
         gb.normalize_pem("-----BEGIN " + "PRIVATE KEY----- truncated")
+
+
+@pytest.mark.parametrize("body", ["\\ n", "AAEC\\\\nnAwQF", "", "AA==AA"])
+def test_normalize_pem_rejects_a_damaged_body(body: str) -> None:
+    with pytest.raises(ValueError, match="damaged"):
+        gb.normalize_pem(f"-----BEGIN TEST KEY-----{body}-----END TEST KEY-----")
+
+
+def test_scanner_is_linear_on_blank_lines() -> None:
+    data = b"\n" * (gb.CONTENT_SCAN_MAX_BYTES - 40)
+    start = time.monotonic()
+    assert gb.find_credential(data) is None
+    assert time.monotonic() - start < 5
+    assert gb.find_credential(data + b"  password: hunter2hunter2\n") == "inline credential"

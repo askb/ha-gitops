@@ -83,8 +83,10 @@ CREDENTIAL_DETECTION_RULES: tuple[tuple[str, re.Pattern[bytes]], ...] = (
         "inline credential",
         # key: literal — skips HA `!secret name`, templates, env refs, and
         # placeholders. Only plain literals of 8+ chars trip it.
+        # Leading whitespace stops at the newline, or a long run of blank lines
+        # would be rescanned from each of its lines.
         re.compile(
-            rb"(?im)^\s*[\"']?(?:password|passwd|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|private[_-]?key|bearer)[\"']?\s*[:=]\s*[\"']?(?!!secret\b|\{\{|\$\{?[A-Z_]|<|changeme|your[_-]|example|redacted|xxx|\*\*\*)[^\s\"'#]{8,}"
+            rb"(?im)^[^\S\n]*[\"']?(?:password|passwd|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|private[_-]?key|bearer)[\"']?\s*[:=]\s*[\"']?(?!!secret\b|\{\{|\$\{?[A-Z_]|<|changeme|your[_-]|example|redacted|xxx|\*\*\*)[^\s\"'#]{8,}"
         ),
     ),
 )
@@ -230,6 +232,8 @@ def normalize_pem(raw: str) -> str:
     if not m:
         raise ValueError("github_app_private_key is not a PEM private key")
     body = "".join(m.group(2).split())
+    if not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", body):
+        raise ValueError("github_app_private_key is damaged: the text between BEGIN and END is not base64")
     wrapped = "\n".join(body[i : i + 64] for i in range(0, len(body), 64))
     return f"-----BEGIN {m.group(1)}-----\n{wrapped}\n-----END {m.group(1)}-----\n"
 
