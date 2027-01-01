@@ -8,6 +8,10 @@
 - Both `auto` and `restart` now run Home Assistant's config check first. If
   it fails, nothing is restarted, the reason is logged, and the restart is
   retried on every run until the config is valid.
+- Fix: a damaged GitHub App key is rejected with a clear message instead of
+  failing later at signing.
+- Fix: scanning a file with a very long run of blank lines for secrets no
+  longer stalls a backup.
 - Image: the app now installs a prebuilt image from GHCR
   (`ghcr.io/askb/{arch}-ha-gitops`) instead of building on your box, so
   installs and updates on a Pi take seconds rather than minutes.

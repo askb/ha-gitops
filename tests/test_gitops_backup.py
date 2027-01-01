@@ -386,6 +386,7 @@ class FakeHA(socketserver.ThreadingTCPServer):
         self.pongs = 0
         self.accept_auth = True
         self.check_reply = b'{"result": "valid", "errors": null}'
+        self.missing_bytes = 0  # announced in Content-Length but never sent
 
 
 class _HAHandler(socketserver.StreamRequestHandler):
@@ -404,7 +405,10 @@ class _HAHandler(socketserver.StreamRequestHandler):
         path = request.split()[1]
         self.server.services.append(path)
         body = self.server.check_reply if path == CHECK else b"[]"
-        self.wfile.write(f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+        self.wfile.write(
+            f"HTTP/1.1 200 OK\r\nContent-Length: {len(body) + self.server.missing_bytes}\r\n\r\n".encode()
+            + body
+        )
 
     def _send(self, payload: bytes, opcode: int = 0x1, fin: bool = True) -> None:
         n = len(payload)
@@ -574,6 +578,49 @@ def test_failed_check_blocks_restart_until_valid(
     assert run(env) == 0
     assert ha.services == [CHECK, CHECK, RESTART]
     assert run(env) == 0 and len(ha.services) == 3, "the retry marker must be cleared"
+
+
+def test_truncated_check_reply_blocks_restart_and_is_retried(env: dict[str, str], ha: FakeHA) -> None:
+    write_options(env, apply_after_pull="auto")
+    run(env)
+    ha.missing_bytes = 10
+    sha = merge_upstream(env, "configuration.yaml", "b: 2\n")
+
+    assert run(env) == 0 and ha.services == [CHECK]
+    assert status(env) == f"success:no_changes:restart blocked {sha}"
+    ha.missing_bytes = 0
+    assert run(env) == 0 and ha.services == [CHECK, CHECK, RESTART]
+
+
+def test_missing_token_keeps_the_restart_pending(env: dict[str, str], ha: FakeHA) -> None:
+    write_options(env, apply_after_pull="auto")
+    run(env)
+    token = env.pop("SUPERVISOR_TOKEN")
+    sha = merge_upstream(env, "configuration.yaml", "b: 2\n")
+
+    assert run(env) == 0 and ha.services == []
+    assert status(env) == f"success:no_changes:restart blocked {sha}"
+    env["SUPERVISOR_TOKEN"] = token
+    assert run(env) == 0 and ha.services == [CHECK, RESTART]
+
+
+def test_moving_a_file_out_of_custom_components_restarts(env: dict[str, str], ha: FakeHA) -> None:
+    write_options(env, apply_after_pull="auto")
+    run(env)
+    merge_upstream(env, "custom_components/x/a.py", "x = 1\n" * 20)
+    run(env)
+    ha.services.clear()
+    up = str(Path(env["HOME"], "upstream"))
+    Path(up, "parked").mkdir()
+    git_up = ["git", "-C", up, "-c", "user.name=U", "-c", "user.email=u@l"]
+    for args in (
+        ["mv", "custom_components/x/a.py", "parked/a.py"],
+        ["commit", "-qm", "park"],
+        ["push", "-q"],
+    ):
+        subprocess.run([*git_up, *args], env=env, check=True)
+
+    assert run(env) == 0 and ha.services == [CHECK, RESTART]
 
 
 # -- GitHub App auth --------------------------------------------------------
