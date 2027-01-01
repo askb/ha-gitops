@@ -137,7 +137,7 @@ jobs:
             raw.githubusercontent.com:443
             ghcr.io:443
             pkg-containers.githubusercontent.com:443
-            dl-cdn.alpinelinux.org:443
+            cdn.alpinelinux.org:443
             get.trivy.dev:443
             mirror.gcr.io:443
             token.actions.githubusercontent.com:443

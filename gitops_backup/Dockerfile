@@ -15,14 +15,14 @@ FROM ${BUILD_FROM}
 # keeps the base's own packages patched; the Trivy gate fails the build if
 # it does not. Exact releases are reproducible from the published, signed
 # image digest and its SBOM. The repology depNames track the base's Alpine
-# branch (3.24): move them together with the base image.
-# renovate: datasource=repology depName=alpine_3_24/git versioning=loose
-ARG GIT_VERSION=2.54
-# renovate: datasource=repology depName=alpine_3_24/bash versioning=loose
+# branch (3.25): move them together with the base image.
+# renovate: datasource=repology depName=alpine_3_25/git versioning=loose
+ARG GIT_VERSION=2.56
+# renovate: datasource=repology depName=alpine_3_25/bash versioning=loose
 ARG BASH_VERSION=5.3
-# renovate: datasource=repology depName=alpine_3_24/python3 versioning=loose
+# renovate: datasource=repology depName=alpine_3_25/python3 versioning=loose
 ARG PYTHON3_VERSION=3.14
-# renovate: datasource=repology depName=alpine_3_24/openssl versioning=loose
+# renovate: datasource=repology depName=alpine_3_25/openssl versioning=loose
 ARG OPENSSL_VERSION=3.5
 
 RUN apk upgrade --no-cache \

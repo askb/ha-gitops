@@ -189,7 +189,7 @@ jobs:
             ghcr.io:443
             pkg-containers.githubusercontent.com:443
             raw.githubusercontent.com:443
-            dl-cdn.alpinelinux.org:443
+            cdn.alpinelinux.org:443
             mirror.gcr.io:443
             get.trivy.dev:443
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -240,7 +240,7 @@ jobs:
             ghcr.io:443
             pkg-containers.githubusercontent.com:443
             raw.githubusercontent.com:443
-            dl-cdn.alpinelinux.org:443
+            cdn.alpinelinux.org:443
             mirror.gcr.io:443
             get.trivy.dev:443
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
