@@ -42,6 +42,7 @@ PR_FILE_LIST_LIMIT = 50
 # Home Assistant only picks these up at start-up; everything else reloads.
 RESTART_PATHS = ("configuration.yaml", "custom_components/", "packages/")
 CONFIG_CHECK_TIMEOUT = 300  # seconds; slow on a Raspberry Pi
+NO_REPLY_STATUS = (502, 504)  # Supervisor's proxy lost Core before it answered
 
 # Secrets, credentials, and the app's own runtime metadata — must never be
 # committed. Shared by the exclude writer and the untracker. Backup/editor
@@ -153,6 +154,17 @@ backups/
 
 EXCLUDE_BEGIN = "# >>> gitops-backup managed >>>"
 EXCLUDE_END = "# <<< gitops-backup managed <<<"
+
+
+def no_reply(err: Exception) -> bool:
+    """True if a request was sent but Core never answered it.
+
+    That is normal for a restart: Core shuts down before it replies. urllib
+    wraps failures to connect or send in URLError, so those stay errors.
+    """
+    if isinstance(err, urllib.error.HTTPError):
+        return err.code in NO_REPLY_STATUS
+    return not isinstance(err, urllib.error.URLError)
 
 
 @dataclass(frozen=True)
@@ -492,8 +504,11 @@ class Backup:
             with urllib.request.urlopen(req, timeout=60):  # noqa: S310 - scheme checked in Config
                 pass
             self.log(f"✅ Applied pulled changes: homeassistant.{name}")
-        except (urllib.error.URLError, OSError):
-            self.log(f"⚠ Failed to call homeassistant.{name}; apply manually in HA")
+        except (OSError, http.client.HTTPException) as err:
+            if mode == "restart" and no_reply(err):
+                self.log("✅ Restart requested; no reply, as expected while Home Assistant shuts down")
+                return
+            self.log(f"⚠ Failed to call homeassistant.{name} ({err}); apply manually in HA")
 
     def ha_config_problem(self) -> str | None:
         """Run Core's own config check; None when the config is valid."""

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.1
+
+- Fix: a restart that worked was logged as `Failed to call
+  homeassistant.restart; apply manually in HA`, because Home Assistant
+  shuts down before it replies. Real failures are still reported, now with
+  the reason.
+- The app has an icon and a logo.
+- Docs: set `run_at_start: true` for the first run. Without it the app
+  waits `interval_hours` before it does anything.
+
 ## 0.6.0
 
 - Feature: `apply_after_pull: auto` restarts Home Assistant when a merge
