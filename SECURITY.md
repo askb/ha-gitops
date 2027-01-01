@@ -39,7 +39,7 @@ attestations, all produced by `.github/workflows/release.yaml`. With cosign
 3.x and the GitHub CLI:
 
 ```sh
-IMG=ghcr.io/askb/aarch64-ha-gitops:0.6.0   # your arch and version
+IMG=ghcr.io/askb/aarch64-ha-gitops:0.6.1   # your arch and version
 cosign verify "$IMG" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github.com/askb/ha-gitops/\.github/workflows/release\.yaml@refs/tags/v'

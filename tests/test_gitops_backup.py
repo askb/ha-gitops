@@ -387,6 +387,7 @@ class FakeHA(socketserver.ThreadingTCPServer):
         self.accept_auth = True
         self.check_reply = b'{"result": "valid", "errors": null}'
         self.missing_bytes = 0  # announced in Content-Length but never sent
+        self.service_reply = "200 OK"  # status line for service calls; "" hangs up without one
 
 
 class _HAHandler(socketserver.StreamRequestHandler):
@@ -405,8 +406,11 @@ class _HAHandler(socketserver.StreamRequestHandler):
         path = request.split()[1]
         self.server.services.append(path)
         body = self.server.check_reply if path == CHECK else b"[]"
+        reply = "200 OK" if path == CHECK else self.server.service_reply
+        if not reply:
+            return
         self.wfile.write(
-            f"HTTP/1.1 200 OK\r\nContent-Length: {len(body) + self.server.missing_bytes}\r\n\r\n".encode()
+            f"HTTP/1.1 {reply}\r\nContent-Length: {len(body) + self.server.missing_bytes}\r\n\r\n".encode()
             + body
         )
 
@@ -602,6 +606,45 @@ def test_missing_token_keeps_the_restart_pending(env: dict[str, str], ha: FakeHA
     assert status(env) == f"success:no_changes:restart blocked {sha}"
     env["SUPERVISOR_TOKEN"] = token
     assert run(env) == 0 and ha.services == [CHECK, RESTART]
+
+
+@pytest.mark.parametrize("reply", ["502 Bad Gateway", "504 Gateway Timeout", ""])
+def test_restart_without_a_reply_is_not_reported_as_failed(
+    env: dict[str, str], ha: FakeHA, reply: str
+) -> None:
+    """Core goes down before it answers; Supervisor's proxy turns that into a 502."""
+    write_options(env, apply_after_pull="auto")
+    run(env)
+    ha.service_reply = reply
+    sha = merge_upstream(env, "configuration.yaml", "b: 2\n")
+
+    assert run(env) == 0 and ha.services == [CHECK, RESTART]
+    assert status(env) == f"success:no_changes:applied {sha}"
+    log = Path(env["CONFIG_DIR"], "gitops_backup.log").read_text()
+    assert "Restart requested" in log and "Failed to call" not in log
+
+
+@pytest.mark.parametrize(
+    ("name", "reply"),
+    [
+        ("configuration.yaml", "500 Internal Server Error"),
+        ("configuration.yaml", "401 Unauthorized"),
+        ("dashboards/energy.yaml", "502 Bad Gateway"),
+        ("dashboards/energy.yaml", ""),
+    ],
+)
+def test_real_service_failures_are_still_reported(
+    env: dict[str, str], ha: FakeHA, name: str, reply: str
+) -> None:
+    write_options(env, apply_after_pull="auto")
+    run(env)
+    ha.service_reply = reply
+    merge_upstream(env, name, "b: 2\n")
+
+    assert run(env) == 0
+    log = Path(env["CONFIG_DIR"], "gitops_backup.log").read_text()
+    assert "Failed to call homeassistant." in log and "Restart requested" not in log
+    assert reply[:3] in log, "the reason must be logged"
 
 
 def test_moving_a_file_out_of_custom_components_restarts(env: dict[str, str], ha: FakeHA) -> None:
