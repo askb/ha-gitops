@@ -18,6 +18,7 @@ JWT signing), nothing else.
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
 import re
@@ -494,8 +495,11 @@ class Backup:
         except (urllib.error.URLError, OSError):
             self.log(f"⚠ Failed to call homeassistant.{name}; apply manually in HA")
 
-    def ha_config_problem(self, token: str) -> str | None:
+    def ha_config_problem(self) -> str | None:
         """Run Core's own config check; None when the config is valid."""
+        token = os.environ.get("SUPERVISOR_TOKEN")
+        if not token:
+            return "config check did not run (SUPERVISOR_TOKEN unset; needs homeassistant_api)"
         req = urllib.request.Request(  # noqa: S310 - scheme checked in Config
             f"{self.cfg.supervisor_url}/core/api/config/core/check_config",
             method="POST",
@@ -505,7 +509,7 @@ class Backup:
         try:
             with urllib.request.urlopen(req, timeout=CONFIG_CHECK_TIMEOUT) as resp:  # noqa: S310
                 result = json.load(resp)
-        except (OSError, ValueError) as err:
+        except (OSError, ValueError, http.client.HTTPException) as err:
             return f"config check did not run ({err})"
         if isinstance(result, dict) and result.get("result") == "valid":
             return None
@@ -514,13 +518,11 @@ class Backup:
 
     def ha_checked_restart(self) -> bool:
         """Restart HA if its config is valid, else remember to retry next run."""
-        token = os.environ.get("SUPERVISOR_TOKEN")
-        if token:
-            problem = self.ha_config_problem(token)
-            if problem:
-                self.restart_pending.touch()
-                self.log(f"⚠ Restart blocked, will retry next run — {problem}")
-                return False
+        problem = self.ha_config_problem()
+        if problem:
+            self.restart_pending.touch()
+            self.log(f"⚠ Restart blocked, will retry next run — {problem}")
+            return False
         # Cleared before the call: a restart can drop the connection, and a
         # leftover marker would then restart Home Assistant on every run.
         self.restart_pending.unlink(missing_ok=True)
@@ -538,7 +540,8 @@ class Backup:
         retry = mode in ("auto", "restart") and self.restart_pending.exists()
         if pre_sync == post_sync and not retry:
             return ""
-        pulled = self.out("diff", "--name-only", pre_sync, post_sync).splitlines()
+        # --no-renames: moving a file out of custom_components/ must still count.
+        pulled = self.out("diff", "--name-only", "--no-renames", pre_sync, post_sync).splitlines()
         if mode == "auto":
             mode = "restart" if retry or any(f.startswith(RESTART_PATHS) for f in pulled) else "reload"
         if pre_sync == post_sync:
