@@ -24,6 +24,7 @@ user's token or `secrets.yaml`, use private reporting instead (see
 | `gitops_backup/{config.json,Dockerfile,build.json}` | App manifest and image |
 | `tests/self_check.sh` | Behavioural contract: bootstrap, drift, upstream sync, conflict recovery, secrets hygiene (local git only) |
 | `tests/test_gitops_backup.py` | PR flow, GitHub App auth and HA apply paths against fake GitHub/HA APIs |
+| `tests/fuzz/` | Atheris fuzz harness for the PEM parser and the secret scanner, with seeds and a dictionary |
 | `.github/workflows/validate-ha-config.yaml` | Reusable config gate users call from their config repo |
 | `template/workflows/validate-ha-config.yaml` | The thin caller users copy |
 | `tests/fixtures/ha-config/` | Minimal HA config CI runs the gate against |
@@ -39,6 +40,9 @@ bash tests/self_check.sh                       # behavioural contract
 uv run --no-project --with pytest --with coverage \
   coverage run -m pytest && uv run --no-project --with coverage \
   sh -c 'coverage combine -q && coverage report'   # tests + 85% gate
+mkdir -p /tmp/corpus && uv run --no-project --python 3.12 --with atheris \
+  python tests/fuzz/fuzz_gitops_backup.py -dict=tests/fuzz/gitops_backup.dict \
+  -max_total_time=60 -timeout=10 /tmp/corpus tests/fuzz/seeds   # fuzz, 60 s
 ```
 
 `openssl` must be on `PATH` for the GitHub App tests.

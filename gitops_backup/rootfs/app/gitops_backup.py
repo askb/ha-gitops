@@ -83,12 +83,20 @@ CREDENTIAL_DETECTION_RULES: tuple[tuple[str, re.Pattern[bytes]], ...] = (
         "inline credential",
         # key: literal — skips HA `!secret name`, templates, env refs, and
         # placeholders. Only plain literals of 8+ chars trip it.
+        # Leading whitespace stops at the newline, or a long run of blank lines
+        # would be rescanned from each of its lines.
         re.compile(
-            rb"(?im)^\s*[\"']?(?:password|passwd|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|private[_-]?key|bearer)[\"']?\s*[:=]\s*[\"']?(?!!secret\b|\{\{|\$\{?[A-Z_]|<|changeme|your[_-]|example|redacted|xxx|\*\*\*)[^\s\"'#]{8,}"
+            rb"(?im)^[^\S\n]*[\"']?(?:password|passwd|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|private[_-]?key|bearer)[\"']?\s*[:=]\s*[\"']?(?!!secret\b|\{\{|\$\{?[A-Z_]|<|changeme|your[_-]|example|redacted|xxx|\*\*\*)[^\s\"'#]{8,}"
         ),
     ),
 )
 CONTENT_SCAN_MAX_BYTES = 1_000_000
+
+
+def find_credential(data: bytes) -> str | None:
+    """Label of the first credential rule that matches ``data``, or None."""
+    return next((label for label, rx in CREDENTIAL_DETECTION_RULES if rx.search(data)), None)
+
 
 SEED_GITIGNORE = """\
 # Secrets and credentials — never commit
@@ -224,6 +232,8 @@ def normalize_pem(raw: str) -> str:
     if not m:
         raise ValueError("github_app_private_key is not a PEM private key")
     body = "".join(m.group(2).split())
+    if not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", body):
+        raise ValueError("github_app_private_key is damaged: the text between BEGIN and END is not base64")
     wrapped = "\n".join(body[i : i + 64] for i in range(0, len(body), 64))
     return f"-----BEGIN {m.group(1)}-----\n{wrapped}\n-----END {m.group(1)}-----\n"
 
@@ -665,13 +675,10 @@ class Backup:
                 continue
             if b"\0" in data[:8000]:
                 continue  # binary; path patterns cover key blobs
-            rule_idx = next(
-                (i for i, (_, rx) in enumerate(CREDENTIAL_DETECTION_RULES) if rx.search(data)), -1
-            )
-            if rule_idx < 0:
+            label = find_credential(data)
+            if label is None:
                 continue
             # Only the rule *label* and path are logged — never the match.
-            label = CREDENTIAL_DETECTION_RULES[rule_idx][0]
             self.log(f"⚠ Secret-like content ({label}) in {rel} — held back from backup")
             self.git("reset", "-q", "--", rel)
             held.append(rel)

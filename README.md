@@ -215,8 +215,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md): DCO sign-off, conventional commits,
 the local checks CI runs, and how dependencies are kept current. The
 backup logic is one stdlib-only Python file
 (`gitops_backup/rootfs/app/gitops_backup.py`) with a behavioural contract
-in `tests/self_check.sh` and API-level tests in `tests/test_gitops_backup.py`
-(coverage gate: 85%).
+in `tests/self_check.sh`, API-level tests in `tests/test_gitops_backup.py`
+(coverage gate: 85%) and an atheris fuzz harness in `tests/fuzz/`.
 
 ## License
 

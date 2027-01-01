@@ -1,0 +1,6 @@
+@homeassistant:
+  name: Home
+  api_key: !secret ha_key
+sensor:
+  - platform: template
+    password: "{{ states('x') }}"
