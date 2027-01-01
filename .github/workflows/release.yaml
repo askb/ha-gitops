@@ -37,7 +37,7 @@ jobs:
       matrix: ${{ steps.version.outputs.matrix }}
       gate-sha: ${{ steps.pin.outputs.sha }}
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c  # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -127,7 +127,7 @@ jobs:
       # From rehearsal runs: GHCR, Alpine, Trivy and its DB, cosign/syft
       # downloads, and Sigstore (Fulcio, Rekor, TSA, TUF; GitHub's TUF root
       # and attestation store for `gh attestation verify`).
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c  # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -309,7 +309,7 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       GATE_SHA: ${{ needs.prepare.outputs.gate-sha }}
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c  # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >

@@ -49,4 +49,6 @@ configuration:
       After a merged PR is pulled into /config, apply it to the running Home
       Assistant. "reload" calls homeassistant.reload_all (no restart);
       "restart" restarts HA (needed for configuration.yaml integration or
-      custom_components changes); "off" disables it.
+      custom_components changes); "auto" restarts only when the merge needs
+      it and reloads otherwise; "off" disables it. A restart only happens
+      if Home Assistant's config check passes.

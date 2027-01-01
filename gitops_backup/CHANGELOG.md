@@ -2,6 +2,12 @@
 
 ## 0.6.0
 
+- Feature: `apply_after_pull: auto` restarts Home Assistant when a merge
+  touches `configuration.yaml`, `custom_components/` or `packages/`, and
+  reloads otherwise. The default stays `reload`.
+- Both `auto` and `restart` now run Home Assistant's config check first. If
+  it fails, nothing is restarted, the reason is logged, and the restart is
+  retried on every run until the config is valid.
 - Image: the app now installs a prebuilt image from GHCR
   (`ghcr.io/askb/{arch}-ha-gitops`) instead of building on your box, so
   installs and updates on a Pi take seconds rather than minutes.

@@ -156,7 +156,8 @@ command_line:
 Merged PRs are pulled into `/config` on the next scheduled run and applied
 to the running Home Assistant according to `apply_after_pull` (`reload`
 by default, `restart` for `configuration.yaml` / `custom_components/`
-changes). To apply immediately, restart the app with `run_at_start: true`.
+changes, `auto` to pick per merge). A restart only happens if Home
+Assistant's config check passes; a blocked restart is retried every run. To apply immediately, restart the app with `run_at_start: true`.
 
 Do **not** `git reset --hard` in `/config` by hand: any UI edit made since
 the last backup is uncommitted drift and would be wiped.
@@ -175,7 +176,7 @@ the last backup is uncommitted drift and would be wiped.
 | `dry_run` | `false` | Log what would change; push nothing |
 | `commit_name` / `commit_email` | see config | Commit author |
 | `signoff` | `true` | Add `Signed-off-by` (DCO) to commits |
-| `apply_after_pull` | `reload` | Apply merged PRs to the running HA: `reload` / `restart` / `off` |
+| `apply_after_pull` | `reload` | Apply merged PRs to the running HA: `auto` / `reload` / `restart` / `off` |
 
 ## Security notes
 
@@ -219,8 +220,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md): DCO sign-off, conventional commits,
 the local checks CI runs, and how dependencies are kept current. The
 backup logic is one stdlib-only Python file
 (`gitops_backup/rootfs/app/gitops_backup.py`) with a behavioural contract
-in `tests/self_check.sh` and API-level tests in `tests/test_gitops_backup.py`
-(coverage gate: 85%).
+in `tests/self_check.sh`, API-level tests in `tests/test_gitops_backup.py`
+(coverage gate: 85%) and an atheris fuzz harness in `tests/fuzz/`.
 
 ## License
 

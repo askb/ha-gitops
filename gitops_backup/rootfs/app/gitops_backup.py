@@ -38,6 +38,10 @@ from typing import Any
 MAX_LOG_LINES = 200
 PR_FILE_LIST_LIMIT = 50
 
+# Home Assistant only picks these up at start-up; everything else reloads.
+RESTART_PATHS = ("configuration.yaml", "custom_components/", "packages/")
+CONFIG_CHECK_TIMEOUT = 300  # seconds; slow on a Raspberry Pi
+
 # Secrets, credentials, and the app's own runtime metadata — must never be
 # committed. Shared by the exclude writer and the untracker. Backup/editor
 # copies of secrets.yaml (`secrets.yaml.bak-2026…`, `*.orig`) are the most
@@ -83,12 +87,20 @@ CREDENTIAL_DETECTION_RULES: tuple[tuple[str, re.Pattern[bytes]], ...] = (
         "inline credential",
         # key: literal — skips HA `!secret name`, templates, env refs, and
         # placeholders. Only plain literals of 8+ chars trip it.
+        # Leading whitespace stops at the newline, or a long run of blank lines
+        # would be rescanned from each of its lines.
         re.compile(
-            rb"(?im)^\s*[\"']?(?:password|passwd|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|private[_-]?key|bearer)[\"']?\s*[:=]\s*[\"']?(?!!secret\b|\{\{|\$\{?[A-Z_]|<|changeme|your[_-]|example|redacted|xxx|\*\*\*)[^\s\"'#]{8,}"
+            rb"(?im)^[^\S\n]*[\"']?(?:password|passwd|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|private[_-]?key|bearer)[\"']?\s*[:=]\s*[\"']?(?!!secret\b|\{\{|\$\{?[A-Z_]|<|changeme|your[_-]|example|redacted|xxx|\*\*\*)[^\s\"'#]{8,}"
         ),
     ),
 )
 CONTENT_SCAN_MAX_BYTES = 1_000_000
+
+
+def find_credential(data: bytes) -> str | None:
+    """Label of the first credential rule that matches ``data``, or None."""
+    return next((label for label, rx in CREDENTIAL_DETECTION_RULES if rx.search(data)), None)
+
 
 SEED_GITIGNORE = """\
 # Secrets and credentials — never commit
@@ -224,6 +236,8 @@ def normalize_pem(raw: str) -> str:
     if not m:
         raise ValueError("github_app_private_key is not a PEM private key")
     body = "".join(m.group(2).split())
+    if not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", body):
+        raise ValueError("github_app_private_key is damaged: the text between BEGIN and END is not base64")
     wrapped = "\n".join(body[i : i + 64] for i in range(0, len(body), 64))
     return f"-----BEGIN {m.group(1)}-----\n{wrapped}\n-----END {m.group(1)}-----\n"
 
@@ -480,6 +494,65 @@ class Backup:
         except (urllib.error.URLError, OSError):
             self.log(f"⚠ Failed to call homeassistant.{name}; apply manually in HA")
 
+    def ha_config_problem(self, token: str) -> str | None:
+        """Run Core's own config check; None when the config is valid."""
+        req = urllib.request.Request(  # noqa: S310 - scheme checked in Config
+            f"{self.cfg.supervisor_url}/core/api/config/core/check_config",
+            method="POST",
+            data=b"{}",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=CONFIG_CHECK_TIMEOUT) as resp:  # noqa: S310
+                result = json.load(resp)
+        except (OSError, ValueError) as err:
+            return f"config check did not run ({err})"
+        if isinstance(result, dict) and result.get("result") == "valid":
+            return None
+        errors = result.get("errors") if isinstance(result, dict) else None
+        return f"invalid config: {' '.join(str(errors or 'no details').split())[:500]}"
+
+    def ha_checked_restart(self) -> bool:
+        """Restart HA if its config is valid, else remember to retry next run."""
+        token = os.environ.get("SUPERVISOR_TOKEN")
+        if token:
+            problem = self.ha_config_problem(token)
+            if problem:
+                self.restart_pending.touch()
+                self.log(f"⚠ Restart blocked, will retry next run — {problem}")
+                return False
+        # Cleared before the call: a restart can drop the connection, and a
+        # leftover marker would then restart Home Assistant on every run.
+        self.restart_pending.unlink(missing_ok=True)
+        self.ha_apply("restart")
+        return True
+
+    @property
+    def restart_pending(self) -> Path:
+        """Marker for a blocked restart; inside .git so it is never committed."""
+        return self.cfg.config_dir / ".git" / "gitops_restart_pending"
+
+    def apply_upstream(self, pre_sync: str, post_sync: str) -> str:
+        """Apply a pulled merge to the running HA; returns the status detail."""
+        mode = self.cfg.apply_after_pull
+        retry = mode in ("auto", "restart") and self.restart_pending.exists()
+        if pre_sync == post_sync and not retry:
+            return ""
+        pulled = self.out("diff", "--name-only", pre_sync, post_sync).splitlines()
+        if mode == "auto":
+            mode = "restart" if retry or any(f.startswith(RESTART_PATHS) for f in pulled) else "reload"
+        if pre_sync == post_sync:
+            self.log("Retrying the restart blocked on an earlier run")
+        else:
+            self.log(f"Upstream sync: {pre_sync[:7]} → {post_sync[:7]} — applying ({mode})")
+        if mode == "restart":
+            return f"{'applied' if self.ha_checked_restart() else 'restart blocked'} {post_sync[:7]}"
+        self.ha_apply(mode)
+        # A restart reconnects every browser anyway; "off" means hands off HA.
+        if mode == "reload" and any(f.endswith((".yaml", ".yml")) for f in pulled):
+            self.ha_refresh_dashboards()
+        return f"applied {post_sync[:7]}"
+
     def ha_refresh_dashboards(self) -> None:
         """Make HA tell open browser sessions that YAML dashboards changed.
 
@@ -665,13 +738,10 @@ class Backup:
                 continue
             if b"\0" in data[:8000]:
                 continue  # binary; path patterns cover key blobs
-            rule_idx = next(
-                (i for i, (_, rx) in enumerate(CREDENTIAL_DETECTION_RULES) if rx.search(data)), -1
-            )
-            if rule_idx < 0:
+            label = find_credential(data)
+            if label is None:
                 continue
             # Only the rule *label* and path are logged — never the match.
-            label = CREDENTIAL_DETECTION_RULES[rule_idx][0]
             self.log(f"⚠ Secret-like content ({label}) in {rel} — held back from backup")
             self.git("reset", "-q", "--", rel)
             held.append(rel)
@@ -740,15 +810,7 @@ class Backup:
             self.write_status("warning", "stash_conflict", "kept live config where conflicting")
 
         # 3b. Upstream advanced (a merged PR came down) → apply it to running HA.
-        applied = ""
-        if pre_sync != post_sync and not cfg.dry_run:
-            self.log(f"Upstream sync: {pre_sync[:7]} → {post_sync[:7]} — applying ({cfg.apply_after_pull})")
-            self.ha_apply(cfg.apply_after_pull)
-            pulled = self.out("diff", "--name-only", pre_sync, post_sync).splitlines()
-            # A restart reconnects every browser anyway; "off" means hands off HA.
-            if cfg.apply_after_pull == "reload" and any(f.endswith((".yaml", ".yml")) for f in pulled):
-                self.ha_refresh_dashboards()
-            applied = f"applied {post_sync[:7]}"
+        applied = "" if cfg.dry_run else self.apply_upstream(pre_sync, post_sync)
 
         self.untrack_secrets()
 
