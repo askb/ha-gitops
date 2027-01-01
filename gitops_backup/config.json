@@ -40,6 +40,6 @@
     "commit_name": "str",
     "commit_email": "str",
     "signoff": "bool",
-    "apply_after_pull": "list(reload|restart|off)"
+    "apply_after_pull": "list(auto|reload|restart|off)"
   }
 }

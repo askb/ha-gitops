@@ -362,6 +362,11 @@ def test_only_secret_files_changed_yields_warning_not_pr(env: dict[str, str], gi
 # -- applying a merged PR to the running Home Assistant ----------------------
 
 
+CHECK = "/core/api/config/core/check_config"
+RESTART = "/core/api/services/homeassistant/restart"
+RELOAD = "/core/api/services/homeassistant/reload_all"
+
+
 class FakeHA(socketserver.ThreadingTCPServer):
     """Supervisor's Core proxy: the REST service call plus the WebSocket API.
 
@@ -380,6 +385,7 @@ class FakeHA(socketserver.ThreadingTCPServer):
         self.fetched: list[str | None] = []
         self.pongs = 0
         self.accept_auth = True
+        self.check_reply = b'{"result": "valid", "errors": null}'
 
 
 class _HAHandler(socketserver.StreamRequestHandler):
@@ -395,8 +401,10 @@ class _HAHandler(socketserver.StreamRequestHandler):
             self._websocket(headers["sec-websocket-key"])
             return
         self.rfile.read(int(headers.get("content-length", "0")))
-        self.server.services.append(request.split()[1])
-        self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]")
+        path = request.split()[1]
+        self.server.services.append(path)
+        body = self.server.check_reply if path == CHECK else b"[]"
+        self.wfile.write(f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
 
     def _send(self, payload: bytes, opcode: int = 0x1, fin: bool = True) -> None:
         n = len(payload)
@@ -473,10 +481,10 @@ def merge_upstream(e: dict[str, str], name: str, content: str) -> str:
     if not up.exists():
         origin = str(Path(e["HOME"], "origin.git"))
         subprocess.run(["git", "clone", "-q", "-b", "main", origin, str(up)], env=e, check=True)
+    subprocess.run(["git", "-C", str(up), "pull", "-q", "--rebase"], env=e, check=True)
     (up / name).parent.mkdir(parents=True, exist_ok=True)
     (up / name).write_text(content)
     for args in (
-        ["pull", "-q", "--rebase"],
         ["add", "-A"],
         ["-c", "user.name=U", "-c", "user.email=u@l", "commit", "-qm", "merged PR"],
         ["push", "-q"],
@@ -523,6 +531,49 @@ def test_no_merge_means_no_home_assistant_calls(env: dict[str, str], ha: FakeHA)
 
     assert run(env) == 0 and status(env) == "success:no_changes:"
     assert ha.services == [] and ha.tokens == []
+
+
+@pytest.mark.parametrize("name", ["configuration.yaml", "custom_components/x/manifest.json"])
+def test_auto_checks_then_restarts_when_needed(env: dict[str, str], ha: FakeHA, name: str) -> None:
+    write_options(env, apply_after_pull="auto")
+    run(env)
+    sha = merge_upstream(env, name, "{}\n")
+
+    assert run(env) == 0
+    assert ha.services == [CHECK, RESTART]
+    assert status(env) == f"success:no_changes:applied {sha}"
+    assert run(env) == 0 and ha.services == [CHECK, RESTART], "one restart per merge"
+
+
+def test_auto_reloads_when_no_restart_is_needed(env: dict[str, str], ha: FakeHA) -> None:
+    write_options(env, apply_after_pull="auto")
+    run(env)
+    merge_upstream(env, "dashboards/energy.yaml", "title: Energy\n")
+
+    assert run(env) == 0
+    assert ha.services == [RELOAD]
+    assert ha.fetched == [None, "lovelace-energy"]
+
+
+@pytest.mark.parametrize("mode", ["auto", "restart"])
+@pytest.mark.parametrize("reply", [b'{"result": "invalid", "errors": "secret x not defined"}', b"not json"])
+def test_failed_check_blocks_restart_until_valid(
+    env: dict[str, str], ha: FakeHA, mode: str, reply: bytes
+) -> None:
+    write_options(env, apply_after_pull=mode)
+    run(env)
+    good, ha.check_reply = ha.check_reply, reply
+    sha = merge_upstream(env, "configuration.yaml", "b: 2\n")
+
+    assert run(env) == 0
+    assert ha.services == [CHECK]
+    assert status(env) == f"success:no_changes:restart blocked {sha}"
+    assert "Restart blocked" in Path(env["CONFIG_DIR"], "gitops_backup.log").read_text()
+
+    ha.check_reply = good  # fixed on the box, with no new merge
+    assert run(env) == 0
+    assert ha.services == [CHECK, CHECK, RESTART]
+    assert run(env) == 0 and len(ha.services) == 3, "the retry marker must be cleared"
 
 
 # -- GitHub App auth --------------------------------------------------------

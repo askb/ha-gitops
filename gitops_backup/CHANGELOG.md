@@ -2,6 +2,12 @@
 
 ## 0.6.0
 
+- Feature: `apply_after_pull: auto` restarts Home Assistant when a merge
+  touches `configuration.yaml`, `custom_components/` or `packages/`, and
+  reloads otherwise. The default stays `reload`.
+- Both `auto` and `restart` now run Home Assistant's config check first. If
+  it fails, nothing is restarted, the reason is logged, and the restart is
+  retried on every run until the config is valid.
 - Security: a failed authenticated git command (e.g. a rejected push)
   printed the base64-encoded token header to the app log. The header now
   reaches git through its `GIT_CONFIG_*` environment, so it is neither in
