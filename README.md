@@ -43,7 +43,7 @@ accepted.
 flowchart LR
     subgraph HA["🏠 Home Assistant box"]
         CFG[("/config")]
-        ADDON["GitOps Backup app<br/>two-way sync, every run:<br/>⬇ pull merged → ⬆ push drift"]
+        ADDON["HA GitOps app<br/>two-way sync, every run:<br/>⬇ pull merged → ⬆ push drift"]
         CFG -- "① local edits<br/>(UI, HA upgrades)" --> ADDON
         ADDON -- "⑤ merged changes<br/>applied to /config" --> CFG
     end
@@ -105,9 +105,9 @@ column says where.
 
 | Step | What to do | Tested by |
 |---|---|---|
-| 1 | Add this repository to the App store (badge above) and install **HA GitOps** | `Add-on Lint` (manifest), `Build (amd64 smoke)` and `Build (aarch64 smoke)` (image builds, Trivy clean); the installed image is the signed release build |
+| 1 | Add this repository to the App store (badge above, or Settings → Apps → App store → ⋮ → **Repositories** and paste `https://github.com/askb/ha-gitops`) and install **HA GitOps** | `Add-on Lint` (manifest), `Build (amd64 smoke)` and `Build (aarch64 smoke)` (image builds, Trivy clean); the installed image is the signed release build |
 | 2 | Create a GitHub repo (private recommended) and a fine-grained PAT with *Contents* and *Pull requests* read/write on it, or your own [GitHub App](gitops_backup/DOCS.md#use-a-github-app-instead-of-a-pat) for 1-hour tokens | `test_app_auth_mints_scoped_token_and_uses_it` |
-| 3 | Configure the app with `dry_run: true`, start it, read `gitops_backup.log` | `self_check.sh` §1 (dry-run bootstrap: `.gitignore` seeded, status `success:dry_run:bootstrap`) |
+| 3 | Configure the app with `dry_run: true` and `run_at_start: true`, start it, read `gitops_backup.log` in your config folder | `self_check.sh` §1 (dry-run bootstrap: `.gitignore` seeded, status `success:dry_run:bootstrap`) |
 | 4 | Set `dry_run: false`, restart: the first run pushes the initial import | `self_check.sh` §2 (import pushed, `secrets.yaml` and the token stay off git) |
 | 5 | Edit something in the HA UI; the next run opens a PR | `self_check.sh` §3, `test_drift_opens_pr`, `test_open_pr_is_reused_not_duplicated` |
 | 6 | Copy [`template/workflows/validate-ha-config.yaml`](template/workflows/validate-ha-config.yaml) into `.github/workflows/` of your config repo and add a stub line per `!secret` key | `Template gate (fixture)`: the same reusable workflow, run against [`tests/fixtures/ha-config`](tests/fixtures/ha-config) |
@@ -122,7 +122,7 @@ github_token: github_pat_…
 base_branch: main
 branch_prefix: auto-backup
 interval_hours: 24
-run_at_start: false
+run_at_start: true   # otherwise the first run waits interval_hours
 dry_run: true        # start with a dry run, check the log, then set false
 signoff: true
 ```
@@ -172,7 +172,7 @@ the last backup is uncommitted drift and would be wiped.
 | `base_branch` | `main` | Branch PRs target |
 | `branch_prefix` | `auto-backup` | Prefix for backup branches |
 | `interval_hours` | `24` | Hours between runs (1–168) |
-| `run_at_start` | `false` | Also run when the app starts |
+| `run_at_start` | `false` | Also run when the app starts; when `false`, the first run happens `interval_hours` after the start |
 | `dry_run` | `false` | Log what would change; push nothing |
 | `commit_name` / `commit_email` | see config | Commit author |
 | `signoff` | `true` | Add `Signed-off-by` (DCO) to commits |

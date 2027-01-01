@@ -66,12 +66,17 @@ Settings → Apps → HA GitOps → **Configuration**:
 ```yaml
 github_repo: yourname/my-ha-config
 github_token: github_pat_XXXXXXXX
+run_at_start: true   # run now instead of after interval_hours
 dry_run: true        # first run: log only, push nothing
 ```
 
 Start the app, then check `gitops_backup.log` in your config folder to see
 what *would* be committed. Happy? Set `dry_run: false` and restart. The first
 real run pushes the initial import; every run after that only opens PRs.
+
+With `run_at_start: false` (the default) the app waits `interval_hours`
+(24 by default) before its first run, so nothing is logged to your config
+folder until then.
 
 The token is stored in the app options by the Supervisor (outside
 `/config`, masked in the UI, included in HA backups): it never goes into
