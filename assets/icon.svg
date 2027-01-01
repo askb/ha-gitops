@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-FileCopyrightText: 2026 Anil Belur -->
+<rect width="128" height="128" rx="24" fill="#0d7a5f"/>
+<path d="M64 20 L108 58 L97 58 L97 106 L31 106 L31 58 L20 58 Z" fill="#ffffff"/><path d="M52 90 L52 58 M52 80 C52 70 76 76 76 64" fill="none" stroke="#0d7a5f" stroke-width="6"/><circle cx="52" cy="54" r="8" fill="#0d7a5f"/><circle cx="52" cy="92" r="8" fill="#0d7a5f"/><circle cx="77" cy="60" r="8" fill="#e8772e"/>
+</svg>
