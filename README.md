@@ -5,6 +5,10 @@ every change is a reviewable pull request, and CI validates your config against
 pinned Home Assistant versions *before* it can merge.
 
 [![Add repository to my Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Faskb%2Fha-gitops)
+[![Open HA GitOps in my Home Assistant](https://my.home-assistant.io/badges/supervisor_app.svg)](https://my.home-assistant.io/redirect/supervisor_app/?app=9ad11a53_gitops_backup&repository_url=https%3A%2F%2Fgithub.com%2Faskb%2Fha-gitops)
+
+The first button adds this repository to your App store. The second opens the
+HA GitOps page directly and needs Home Assistant 2026.2 or later.
 
 [![GitHub Release](https://img.shields.io/github/v/release/askb/ha-gitops?label=release)](https://github.com/askb/ha-gitops/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/askb/ha-gitops/total?label=downloads)](https://github.com/askb/ha-gitops/releases)
@@ -105,7 +109,7 @@ column says where.
 
 | Step | What to do | Tested by |
 |---|---|---|
-| 1 | Add this repository to the App store (badge above, or Settings → Apps → App store → ⋮ → **Repositories** and paste `https://github.com/askb/ha-gitops`) and install **HA GitOps** | `Add-on Lint` (manifest), `Build (amd64 smoke)` and `Build (aarch64 smoke)` (image builds, Trivy clean); the installed image is the signed release build |
+| 1 | Add this repository to the App store (first button above, or Settings → Apps → App store → ⋮ → **Repositories** and paste `https://github.com/askb/ha-gitops`) and install **HA GitOps** | `Add-on Lint` (manifest), `Build (amd64 smoke)` and `Build (aarch64 smoke)` (image builds, Trivy clean); the installed image is the signed release build |
 | 2 | Create a GitHub repo (private recommended) and a fine-grained PAT with *Contents* and *Pull requests* read/write on it, or your own [GitHub App](gitops_backup/DOCS.md#use-a-github-app-instead-of-a-pat) for 1-hour tokens | `test_app_auth_mints_scoped_token_and_uses_it` |
 | 3 | Configure the app with `dry_run: true` and `run_at_start: true`, start it, read `gitops_backup.log` in your config folder | `self_check.sh` §1 (dry-run bootstrap: `.gitignore` seeded, status `success:dry_run:bootstrap`) |
 | 4 | Set `dry_run: false`, restart: the first run pushes the initial import | `self_check.sh` §2 (import pushed, `secrets.yaml` and the token stay off git) |
